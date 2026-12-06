@@ -1,0 +1,144 @@
+# 4th_PJ_Tower_Defense ブラウザ版 実装計画
+
+> 対象：Unity版（`Assets/Scripts`、約15,000行・40ファイル）を HTML/TypeScript に移植する
+> 計画：Opus ／ 実装：Sonnet（advisor に Opus）
+> 最終更新：2026-12-07（P0 完了）
+
+## 0. 決定事項
+
+| 項目 | 決定 |
+|---|---|
+| 方式 | Unity を使わず TypeScript で作り直す（Unity版はそのまま残し、二重管理になる点は了承済み） |
+| 置き場所 | 本リポジトリの `web/`（7th_PJ_Align と同じ形） |
+| 構成 | TypeScript + Vite + Vitest + Canvas 2D。オンライン部分は Cloudflare Workers + Durable Objects（15th_PJ_Deck_Gambit と同じ構成） |
+| CO-OP | **案A：Durable Object はメッセージを中継するだけ。シミュレーションはホストのブラウザで動かす**（Unity版と同じホスト権威方式） |
+| 公開 | 単独の Worker としてデプロイし、`PJ/game-portal/public/index.html` にカードを追加する（Deck Gambit と同じ形） |
+| 進め方 | まずシングルプレイのみで公開（P1〜P5）。CO-OP はそのあと（P6〜P7） |
+| 表示言語 | ゲーム内の文字は英語（Unity版と同じ） |
+| 対象環境 | PC のみ（マウス操作前提）。スマホ・タッチ操作は対象外（2026-12-07 決定） |
+
+### 検討した CO-OP の方式（記録）
+
+| 案 | 概要 | 採否 |
+|---|---|---|
+| A. DO中継＋ホスト権威 | WebSocketでDOにつなぎ、DOは転送だけ。ホストが10Hzでスナップショットを送る | **採用**。Unity版の設計と15thの実装をそのまま流用できる |
+| B. WebRTC P2P | 接続確立にだけDOを使う | 不採用。NAT環境でつながらない場合があり、TURNが必要になる |
+| C. DOでサーバー権威 | ロジックをDO内で動かす | 不採用（将来の選択肢）。CPU時間の課金が重い。core を純粋なTSで書くので後から移れる |
+| D. 決定論ロックステップ | 入力だけを送る | 不採用。Unity版仕様書でも同期ズレを理由に却下済み |
+
+## 1. 設計方針
+
+1. **core（ロジック）と presentation（描画・入力・UI）を完全に分ける。** `src/core` は DOM・Canvas・`window`・`performance.now()` に触れない。時間は `step(state, dt)` の引数で受け取る。
+   - CO-OP では core をホストだけが動かし、クライアントは描画だけを行う。この分離がそのまま CO-OP の土台になる（Unity版仕様書で「最大の改修点」とされた入力層と実行層の分離を、最初から済ませておく）
+2. **プレイヤーの操作はすべて Command オブジェクトとして core に渡す**（`placeTower` / `sellTower` / `useAbility` / `pickReward` / `startWave` など）。シングルでも同じ経路を通す。CO-OP ではこの Command をネットワークで運ぶだけになる。
+3. **乱数はシード付き RNG を core の state に持たせる**（`Math.random` は使わない）。テストで再現できるようにするため。ロックステップのためではない。
+4. **固定タイムステップ**（例：1/60秒）で `step` を回す。ゲームスピード（倍速）はステップ回数で表現する。
+5. **数値の正は Unity の Prefab・シーンの YAML。** 仕様書の数値と食い違う場合は YAML を採用し、仕様書の誤りとしてメモしておく。数値は `src/core/data/*.ts` の定数テーブルにまとめる。
+6. `ownerId`・プレイヤー数・`isCoop` は P1 からデータモデルに入れておく（シングルでは `isCoop=false` で固定）。CO-OP 専用ルールの実装は P6 で行う。
+7. 物理エンジンは使わない。Unity版の `OnTriggerEnter2D/Stay2D`（`Enemy.cs:954`）は、円同士の距離判定に置き換える。
+
+## 2. ディレクトリ構成
+
+```
+web/
+  Docs/implementation-plan.md   … 本書
+  Docs/spec.md                  … ブラウザ版の仕様（Unity版仕様書との差分と、ブラウザ版固有の事項）
+  index.html, vite.config.ts, tsconfig.json, package.json, wrangler.toml
+  public/art/                   … Assets/Art・Assets/Resources/Art から PNG をコピー
+  src/
+    core/        … ロジック（DOM非依存）
+      data/      … タワー・敵・Wave・報酬・アビリティの数値テーブル
+      rng.ts, types.ts, state.ts, step.ts, commands.ts
+      map.ts, pathfinding.ts, supply.ts, towers.ts, enemies.ts, combat.ts,
+      spawner.ts, rewards.ts, abilities.ts, save.ts
+    render/      … Canvas 描画（地形・森の縁・タワー・敵・弾・射程・HPバー・補間）
+    ui/          … DOM の HUD・タイトル・ポーズ・報酬・ロードアウト・チュートリアル・ゲームオーバー
+    input/       … マウス・キーボード → Command
+    net/         … P6：WebSocket 接続、スナップショットの送受信
+    shared/      … P6：ブラウザと Worker で共有するプロトコル型
+    main.ts
+  worker/        … P5：静的配信、P6：ルーム DO（中継）
+  tests/
+```
+
+## 3. Unity版ファイルとの対応表
+
+| Unity（`Assets/Scripts`） | 行数 | ブラウザ版 | 備考 |
+|---|---:|---|---|
+| GameManager.cs | 814 | core/state.ts, core/step.ts | フェーズ（Setup/Defense/Reward/GameOver）、ライフ、コスト。コルーチンは状態機械に変える |
+| MapManager.cs, RegionTile.cs | 516+71 | core/map.ts | セル種別、フィールド外周の封鎖、Wave ごとのエリア解放と壁の削除 |
+| AStarPathfinding.cs | 238 | core/pathfinding.ts | 脅威回避（avoidThreats）の重みを含む |
+| TowerManager.cs | 1615 | core/towers.ts, core/supply.ts, input/ | 配置可否の判定（`GetPlacementRejectionReason`）、売却、Outpost 供給ネットワーク（BFS）、Offline カスケード。マウス処理は input/ へ |
+| Tower.cs | 1516 | core/towers.ts, core/combat.ts | ターゲット探索、攻撃、ヒーラー、スプラッシュ、フロスト |
+| Enemy.cs, IDamageable.cs | 978+7 | core/enemies.ts | 移動、ヘイト、アーマー、デバフ、ボス、Wave スケーリング |
+| Bullet.cs, BulletPool.cs, CombatUtils.cs | 272+58+63 | core/combat.ts | 弾は core のエンティティとして持つ（P6 でクライアント側は見た目だけ生成） |
+| EnemySpawner.cs | 338 | core/spawner.ts | 出現テーブルと抽選 |
+| RewardManager.cs | 567 | core/rewards.ts | 報酬の抽選と効果 |
+| OperatorAbilityManager.cs | 642 | core/abilities.ts | Sync Combo は P6 |
+| SaveData.cs, SaveSystem.cs | 49+109 | core/save.ts + localStorage | Setup フェーズ限定のセーブ（セーブ・ロード機能仕様書に従う） |
+| GameSpeedController.cs | 196 | ui/ + main.ts | 倍速・一時停止 |
+| HUDManager.cs, CoreHPDisplay.cs, HealthDisplay.cs, UITheme.cs, UIUtils.cs | 1454+69+52+135+29 | ui/hud.ts, render/ | UITheme の色を CSS 変数にする |
+| TitleScreenManager.cs | 295 | ui/title.ts | P1〜P5 では CO-OP の選択肢を出さない |
+| PauseMenuUI.cs, GameOverUI.cs | 286+164 | ui/ | |
+| RewardUI.cs, RewardCardHover.cs | 338+26 | ui/reward.ts | |
+| AbilityLoadoutUI.cs | 408 | ui/loadout.ts | |
+| TutorialUI.cs | 304 | ui/tutorial.ts | |
+| TowerDragHandler.cs, TowerRangeIndicator.cs | 53+104 | input/, render/ | |
+| CameraFitter.cs | 67 | render/camera.ts | キャンバスのサイズに合わせてフィットさせる |
+| ForestEdgeRenderer.cs（+ ForestEdge.shader） | 178 | render/terrain.ts | シェーダーは Canvas で近い見た目を作る（完全再現はしない） |
+| SingletonBehaviour.cs | 33 | なし | |
+| CoopNetworkManager.cs, CoopConnectUI.cs | 306+557 | net/, ui/coop.ts | P6：IP 接続を、ルームコードで入室する方式に置き換える |
+| CoopStateSyncManager.cs, CoopClientVisuals.cs | 1143+59 | net/, render/ | P6：10Hz スナップショットと補間 |
+| CoopCommandManager.cs, CoopCursorSync.cs | 506+419 | net/ | P6：Command の中継、相手カーソル |
+
+## 4. フェーズ
+
+各フェーズの完了条件：`npm run typecheck` と `npm test` が通り、`web/Docs/spec.md` を実装に合わせて更新していること。ブラウザで実際に操作して確認できなかった部分は、その旨を書く。
+
+### P0：準備　**完了（2026-12-07）**
+- 結果：`web/` の雛形、`public/art/` に PNG 35 枚、`src/core/data/` に数値テーブル（Prefab・シーン YAML・C# から抽出）、`Docs/spec.md`、`tests/data.test.ts`（12 件）を作成。typecheck・test・build が通る
+- `web/` の雛形（Vite・TS・Vitest・ESLint は不要）、`public/art/` へ PNG をコピー
+- Prefab とシーンの YAML から数値を抜き出し、`src/core/data/` に定数として書き出す。仕様書との差分を `spec.md` に記録する
+
+### P1：core（シングルプレイのロジック）
+- state・RNG・固定ステップ・Command
+- マップ、A*、配置判定、供給ネットワーク、Offline カスケード
+- タワー 6 種（Tower / Tank / Splash / Frost / Healer / Barricade）、敵（Enemy1〜5、BarricadeBuster、Boss）、弾、アーマー、デバフ、回復上限
+- スポナー、Wave 進行、Wave 間の回復、エリア解放
+- テスト：配置可否、供給 BFS、A* の経路と脅威回避、ダメージ計算、Wave テーブルの抽選、決まったシードで数 Wave を回した結果のスナップショット
+
+### P2：描画と入力（遊べる最小版）
+- Canvas 描画（地形・タワー・敵・弾・射程・HPバー）、カメラのフィット
+- マウスで配置・売却、最小限の HUD（ライフ・コスト・Wave・開始ボタン・倍速）
+
+### P3：報酬・アビリティ・セーブ
+- 報酬フェーズと報酬カード UI、Operator Ability とロードアウト UI
+- セーブ・ロード（localStorage）、タイトル（CONTINUE / START）、ポーズ、ゲームオーバー
+
+### P4：仕上げ
+- チュートリアル、森の縁の描画、UI テーマ
+- バランスの確認：Unity版と同じシードではないので、Wave ごとの到達難度を手で遊んで確かめる
+
+### P5：公開（シングルプレイ版）
+- `wrangler.toml`（静的アセットのみ）でデプロイ
+- `game-portal/public/index.html` にカードを追加し、サムネイル（`img/tower-defense.webp`）を用意して、ポータルを再デプロイする
+- デプロイとポータルの更新は、実行前にユーザーに確認する
+
+### P6：CO-OP（案A）
+- Worker：ルーム作成・ルームコード・2席の DO（WebSocket Hibernation）。15th の `worker/` を土台にし、ゲームの中身は持たずに中継だけ行う
+- ホスト：core を動かし、10Hz で全状態のスナップショットを送る。クライアントの Command を受け取って検証し、承認・拒否を返す
+- クライアント：スナップショットの補間描画、弾の見た目だけのローカル生成、相手カーソル
+- CO-OP 専用ルール：ownerId と Last Hit、Dual Supply Network（Relay Extension・Interlink・Rescue）、二層コスト・Union Power・Transfer、Sync Combo、Siege Marker、報酬の交互選択、Offline 通知、貢献表示（Unity版の CO-OP 仕様書 2〜8章）
+- テスト：ルームの進行（Cloudflare 非依存のクラスに分けてテストする。15th と同じ方法）、スナップショットの往復、ローカルの `wrangler dev` で 2 タブを使った通信確認
+
+### P7：CO-OP の公開
+- 本番デプロイ、ポータルのカードのタグに「オンライン協力」を追加
+
+## 5. リスクと対策
+
+| リスク | 対策 |
+|---|---|
+| 移植ミスでバランスが変わる | 数値は YAML から機械的に抜き出す。ロジックはファイル単位で対応表に沿って移し、各関数に元の C# の関数名をコメントで残す |
+| Unity のコルーチンや `Time.deltaTime` に依存した挙動 | タイマーを state に持たせ、固定ステップで進める。待ち時間はすべて秒数のカウンタにする |
+| Unity版を今後も更新すると差が開く | Unity版を変えるときは `web/Docs/spec.md` の「Unity版との差分」に記録し、ブラウザ版に反映するかどうかをその都度決める |
+| DO の無料枠 | 10Hz・2人で1ルームあたり約1,800リクエスト/時（WebSocketのメッセージ20通で1件）。個人公開の規模なら1日10万件の無料枠に収まる |
