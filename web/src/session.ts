@@ -1,0 +1,108 @@
+// Presentation-side game session: owns the core state, game speed / pause and the fixed-step accumulator.
+// The core is only changed through applyCommand / step; rendering and UI read `state`.
+import {
+  FIXED_DT,
+  SPEED_STEPS,
+  applyCommand,
+  createGame,
+  drainEvents,
+  step,
+  type Command,
+  type CommandResult,
+  type GameEvent,
+  type GameState,
+} from "./core";
+
+/** Largest real frame gap that is simulated (a background tab / breakpoint must not cause a huge catch-up). */
+export const MAX_FRAME_DT = 0.1;
+/** Hard cap on step() calls per rendered frame. */
+export const MAX_STEPS_PER_FRAME = 30;
+
+/**
+ * Fixed-step accumulator. Adds `realDt` (clamped) scaled by game speed, and returns how many FIXED_DT steps to run.
+ * Pure so it can be unit-tested.
+ */
+export function advanceAccumulator(
+  acc: number,
+  realDt: number,
+  speed: number,
+  paused: boolean,
+): { steps: number; acc: number } {
+  if (paused || !(realDt > 0)) return { steps: 0, acc };
+  let a = acc + Math.min(realDt, MAX_FRAME_DT) * speed;
+  let steps = Math.floor(a / FIXED_DT + 1e-9);
+  if (steps > MAX_STEPS_PER_FRAME) {
+    steps = MAX_STEPS_PER_FRAME;
+    a = steps * FIXED_DT; // drop the backlog
+  }
+  a -= steps * FIXED_DT;
+  return { steps, acc: Math.max(a, 0) };
+}
+
+export type EventListener = (e: GameEvent) => void;
+
+export class Session {
+  state: GameState;
+  /** index into SPEED_STEPS (GameSpeedController.speedIndex) */
+  speedIndex = 0;
+  paused = false;
+  readonly playerId = 0;
+  private acc = 0;
+  private listeners: EventListener[] = [];
+
+  constructor(seed: number = Date.now() >>> 0) {
+    this.state = createGame({ seed });
+  }
+
+  get speed(): number {
+    return SPEED_STEPS[this.speedIndex];
+  }
+
+  onEvent(fn: EventListener): void {
+    this.listeners.push(fn);
+  }
+
+  /** Starts a fresh single-player game. */
+  restart(seed: number = Date.now() >>> 0): void {
+    this.state = createGame({ seed });
+    this.acc = 0;
+    this.paused = false;
+    this.speedIndex = 0;
+  }
+
+  cycleSpeed(): void {
+    this.speedIndex = (this.speedIndex + 1) % SPEED_STEPS.length;
+  }
+
+  togglePause(): void {
+    this.paused = !this.paused;
+  }
+
+  /** Input -> Command -> core. Buffered events are delivered right away so toasts appear with the result. */
+  dispatch(cmd: Command): CommandResult {
+    const res = applyCommand(this.state, cmd, this.playerId);
+    const shown: string[] = [];
+    this.flushEvents((e) => {
+      if (e.type === "toast") shown.push(e.message);
+    });
+    if (!res.ok && !shown.includes(res.reason)) {
+      for (const l of this.listeners) l({ type: "toast", message: res.reason, ownerId: this.playerId });
+    }
+    return res;
+  }
+
+  /** Advances the simulation by `realDt` seconds of wall-clock time (scaled by the game speed). */
+  update(realDt: number): void {
+    const r = advanceAccumulator(this.acc, realDt, this.speed, this.paused);
+    this.acc = r.acc;
+    for (let i = 0; i < r.steps; i++) step(this.state, FIXED_DT);
+    this.flushEvents();
+  }
+
+  private flushEvents(also?: EventListener): void {
+    for (const e of drainEvents(this.state)) {
+      also?.(e);
+      for (const l of this.listeners) l(e);
+    }
+  }
+}

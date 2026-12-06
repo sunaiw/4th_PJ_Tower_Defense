@@ -1,0 +1,381 @@
+// Canvas 2D renderer. Reads GameState only (never mutates it). World units = cells, y up (Unity convention);
+// the camera maps them to CSS pixels. Sprites are pixel art, so image smoothing is off.
+import {
+  CORE_AND_SPAWNER_VISUAL_SCALE,
+  CORE_GRID_POS,
+  CellType,
+  GROUND_TILE_MAX,
+  GROUND_TILE_MIN,
+  GamePhase,
+  SUPPLY_RADIUS,
+  TOWER_STATS,
+  TowerType,
+  canRelaySupply,
+  cellIndex,
+  getActiveSpawners,
+  hasAnyOutpost,
+  isInsideField,
+  type Cell,
+  type EnemyState,
+  type GameState,
+  type TowerState,
+} from "../core";
+import { BOSS_VISUAL_SCALE, ENEMY_SPRITES } from "./sprites";
+import { fitCamera, worldToScreen, type Camera } from "./camera";
+import type { PlacementPreview } from "../input/preview";
+
+const ART = "art/";
+const TERRAIN_PX = 64; // px per cell in the cached terrain layer
+const TERRAIN_DIVISIONS = 16; // RegionTile divisions (Ground/Forest.png are 16x16 sub-tiles)
+
+const IMAGE_PATHS: string[] = [
+  "Terrain/Ground.png",
+  "Terrain/Forest.png",
+  "Structures/Core_Round.png",
+  "Structures/EnemySpawner_Round.png",
+  "Bullets/Bullet.png",
+  "Bullets/EnemyBullet.png",
+  ...Object.values(TOWER_STATS).flatMap((s) => [s.sprite, ...(s.offlineSprite ? [s.offlineSprite] : [])]),
+  ...Object.values(ENEMY_SPRITES),
+];
+
+export interface RenderView {
+  /** cell under the mouse (null when the cursor is off the field) */
+  hoverCell: Cell | null;
+  /** HUD card selected for placement */
+  selected: TowerType | null;
+  /** preview for hoverCell + selected (computed by the caller from the core state) */
+  preview: PlacementPreview | null;
+  /** towers whose range ring was toggled on by clicking */
+  rangeTowerIds: ReadonlySet<number>;
+}
+
+type Rgb = readonly [number, number, number];
+const GREEN: Rgb = [51, 255, 77];
+const RED: Rgb = [255, 0, 0];
+const OK_GREEN: Rgb = [0, 255, 0];
+const TOWER_BLUE: Rgb = [51, 128, 255];
+
+function rgba(c: Rgb, a: number): string {
+  return `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+}
+
+export class Renderer {
+  private ctx: CanvasRenderingContext2D;
+  private images = new Map<string, HTMLImageElement>();
+  private tintCache = new Map<string, HTMLCanvasElement>();
+  private terrain: HTMLCanvasElement | null = null;
+  private terrainSig = -1;
+  cam: Camera = { scale: 1, cx: 0, cy: 0, width: 1, height: 1 };
+  private dpr = 1;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext("2d")!;
+  }
+
+  async load(): Promise<void> {
+    await Promise.all(
+      IMAGE_PATHS.map(
+        (p) =>
+          new Promise<void>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve();
+            img.onerror = () => resolve(); // a missing image is drawn as nothing rather than breaking the game
+            img.src = ART + p;
+            this.images.set(p, img);
+          }),
+      ),
+    );
+  }
+
+  /** Re-fits the camera to the canvas element's CSS size and sets the backing store for devicePixelRatio. */
+  resize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    this.dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(h * this.dpr);
+    this.cam = fitCamera(w, h);
+  }
+
+  // ---------------------------------------------------------------- helpers
+  private img(path: string): HTMLImageElement | null {
+    const i = this.images.get(path);
+    return i && i.complete && i.naturalWidth > 0 ? i : null;
+  }
+
+  /** Multiply-tinted copy of a sprite (cached). */
+  private tinted(path: string, tint: Rgb): CanvasImageSource | null {
+    const img = this.img(path);
+    if (!img) return null;
+    const key = `${path}|${tint.join(",")}`;
+    let c = this.tintCache.get(key);
+    if (!c) {
+      c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      g.globalCompositeOperation = "multiply";
+      g.fillStyle = `rgb(${tint[0]},${tint[1]},${tint[2]})`;
+      g.fillRect(0, 0, c.width, c.height);
+      g.globalCompositeOperation = "destination-in";
+      g.drawImage(img, 0, 0);
+      this.tintCache.set(key, c);
+    }
+    return c;
+  }
+
+  /** Draws a sprite centred on a world position with the given world size. */
+  private sprite(src: CanvasImageSource | null, wx: number, wy: number, size: number, alpha = 1): void {
+    if (!src) return;
+    const p = worldToScreen(this.cam, wx, wy);
+    const px = size * this.cam.scale;
+    const ctx = this.ctx;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(src, p.x - px / 2, p.y - px / 2, px, px);
+    ctx.globalAlpha = 1;
+  }
+
+  private ring(wx: number, wy: number, radius: number, color: Rgb, alpha: number): void {
+    const p = worldToScreen(this.cam, wx, wy);
+    const r = radius * this.cam.scale;
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    // TowerRangeIndicator: faint fill (0.12) with a crisp outline
+    ctx.fillStyle = rgba(color, 0.12 * (alpha / 0.35));
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.04);
+    ctx.strokeStyle = rgba(color, Math.min(1, 0.9 * (alpha / 0.35) * 0.75));
+    ctx.stroke();
+  }
+
+  private hpBar(wx: number, wy: number, frac: number, widthCells = 0.8): void {
+    const f = Math.min(Math.max(frac, 0), 1);
+    const s = this.cam.scale;
+    const p = worldToScreen(this.cam, wx, wy);
+    const w = widthCells * s;
+    const h = Math.max(3, 0.09 * s);
+    const ctx = this.ctx;
+    ctx.fillStyle = "rgba(10,13,20,0.85)";
+    ctx.fillRect(p.x - w / 2 - 1, p.y - h / 2 - 1, w + 2, h + 2);
+    ctx.fillStyle = f > 0.5 ? "#3fdc4f" : f > 0.2 ? "#ffd633" : "#ff4040";
+    ctx.fillRect(p.x - w / 2, p.y - h / 2, w * f, h);
+  }
+
+  private text(str: string, wx: number, wy: number, sizeCells: number, color: string): void {
+    const p = worldToScreen(this.cam, wx, wy);
+    const ctx = this.ctx;
+    ctx.font = `bold ${Math.max(9, sizeCells * this.cam.scale)}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(0,0,0,0.8)";
+    ctx.strokeText(str, p.x, p.y);
+    ctx.fillStyle = color;
+    ctx.fillText(str, p.x, p.y);
+  }
+
+  // ---------------------------------------------------------------- terrain
+  /** Terrain layer: ground + forest (RegionTile: 16x16 sub-tiles chosen by cell mod 16) with a simple dark forest edge. */
+  private ensureTerrain(state: GameState): HTMLCanvasElement {
+    let sig = 0;
+    for (let i = 0; i < state.map.walls.length; i++) sig += state.map.walls[i] * (i + 1);
+    if (this.terrain && sig === this.terrainSig) return this.terrain;
+    this.terrainSig = sig;
+
+    const cols = GROUND_TILE_MAX.x - GROUND_TILE_MIN.x + 1;
+    const rows = GROUND_TILE_MAX.y - GROUND_TILE_MIN.y + 1;
+    const c = this.terrain ?? document.createElement("canvas");
+    c.width = cols * TERRAIN_PX;
+    c.height = rows * TERRAIN_PX;
+    const g = c.getContext("2d")!;
+    g.imageSmoothingEnabled = false;
+    const ground = this.img("Terrain/Ground.png");
+    const forest = this.img("Terrain/Forest.png");
+    const isForest = (x: number, y: number): boolean => (isInsideField(x, y) ? state.map.walls[cellIndex(x, y)] === 1 : true);
+    const sub = (tex: HTMLImageElement | null, x: number, y: number): void => {
+      if (!tex) return;
+      const cell = tex.naturalWidth / TERRAIN_DIVISIONS;
+      const sx = (((x % TERRAIN_DIVISIONS) + TERRAIN_DIVISIONS) % TERRAIN_DIVISIONS) * cell;
+      const cy = ((y % TERRAIN_DIVISIONS) + TERRAIN_DIVISIONS) % TERRAIN_DIVISIONS;
+      const sy = (TERRAIN_DIVISIONS - 1 - cy) * cell; // texture y runs bottom-up in Unity
+      const dx = (x - GROUND_TILE_MIN.x) * TERRAIN_PX;
+      const dy = (GROUND_TILE_MAX.y - y) * TERRAIN_PX;
+      g.drawImage(tex, sx, sy, cell, cell, dx, dy, TERRAIN_PX, TERRAIN_PX);
+    };
+    for (let y = GROUND_TILE_MIN.y; y <= GROUND_TILE_MAX.y; y++) {
+      for (let x = GROUND_TILE_MIN.x; x <= GROUND_TILE_MAX.x; x++) {
+        const f = isForest(x, y);
+        sub(f ? forest : ground, x, y);
+      }
+    }
+    // simple forest edge (full ForestEdgeRenderer look = P4): shade ground cells next to forest
+    const e = TERRAIN_PX * 0.28;
+    const dirs: [number, number][] = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (let y = GROUND_TILE_MIN.y; y <= GROUND_TILE_MAX.y; y++) {
+      for (let x = GROUND_TILE_MIN.x; x <= GROUND_TILE_MAX.x; x++) {
+        if (isForest(x, y)) continue;
+        const dx = (x - GROUND_TILE_MIN.x) * TERRAIN_PX;
+        const dy = (GROUND_TILE_MAX.y - y) * TERRAIN_PX;
+        for (const [ox, oy] of dirs) {
+          if (!isForest(x + ox, y + oy)) continue;
+          const gx = ox > 0 ? dx + TERRAIN_PX : ox < 0 ? dx : dx;
+          const gy = oy > 0 ? dy : oy < 0 ? dy + TERRAIN_PX : dy; // oy>0 = world up = canvas top
+          const grad = g.createLinearGradient(
+            ox !== 0 ? gx : 0,
+            oy !== 0 ? gy : 0,
+            ox !== 0 ? gx - ox * e : 0,
+            oy !== 0 ? gy + oy * e : 0,
+          );
+          grad.addColorStop(0, "rgba(0,0,0,0.38)");
+          grad.addColorStop(1, "rgba(0,0,0,0)");
+          g.fillStyle = grad;
+          if (ox !== 0) g.fillRect(ox > 0 ? dx + TERRAIN_PX - e : dx, dy, e, TERRAIN_PX);
+          else g.fillRect(dx, oy > 0 ? dy : dy + TERRAIN_PX - e, TERRAIN_PX, e);
+        }
+      }
+    }
+    this.terrain = c;
+    return c;
+  }
+
+  // ---------------------------------------------------------------- frame
+  draw(state: GameState, view: RenderView): void {
+    const ctx = this.ctx;
+    const cam = this.cam;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = "#0b0d12";
+    ctx.fillRect(0, 0, cam.width, cam.height);
+
+    // terrain
+    const terrain = this.ensureTerrain(state);
+    const tl = worldToScreen(cam, GROUND_TILE_MIN.x, GROUND_TILE_MAX.y + 1);
+    ctx.drawImage(
+      terrain,
+      tl.x,
+      tl.y,
+      (GROUND_TILE_MAX.x - GROUND_TILE_MIN.x + 1) * cam.scale,
+      (GROUND_TILE_MAX.y - GROUND_TILE_MIN.y + 1) * cam.scale,
+    );
+
+    // supply zone overlay while a (non-Outpost) card is selected: ring around every relay-capable tower
+    const placing = view.selected !== null && state.phase !== GamePhase.Reward && state.phase !== GamePhase.GameOver;
+    if (placing && view.selected !== TowerType.Barricade && hasAnyOutpost(state, 0)) {
+      for (const t of state.towers) {
+        if (t.dead || !canRelaySupply(state, t, 0)) continue;
+        this.ring(t.pos.x, t.pos.y, SUPPLY_RADIUS, GREEN, 0.35);
+      }
+    }
+
+    // tower range rings (hover or toggled)
+    const hoverTower = view.hoverCell ? state.towers.find((t) => !t.dead && t.cell.x === view.hoverCell!.x && t.cell.y === view.hoverCell!.y) : undefined;
+    for (const t of state.towers) {
+      if (t.dead || t.type === TowerType.Barricade) continue;
+      if (view.rangeTowerIds.has(t.id) || (hoverTower && hoverTower.id === t.id && view.selected === null)) {
+        this.ring(t.pos.x, t.pos.y, t.range, TOWER_BLUE, 0.35);
+      }
+    }
+
+    // spawners (only the unlocked ones exist in Unity: spawnerInstance.SetActive(isUnlocked))
+    const spawnerImg = this.img("Structures/EnemySpawner_Round.png");
+    for (const sp of getActiveSpawners(state.map)) {
+      this.sprite(spawnerImg, sp.x + 1, sp.y + 1, CORE_AND_SPAWNER_VISUAL_SCALE);
+    }
+    // core
+    const coreX = CORE_GRID_POS.x + 1;
+    const coreY = CORE_GRID_POS.y + 1;
+    this.sprite(this.img("Structures/Core_Round.png"), coreX, coreY, CORE_AND_SPAWNER_VISUAL_SCALE);
+    if (state.coreShieldActive) {
+      const p = worldToScreen(cam, coreX, coreY);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 1.15 * cam.scale, 0, Math.PI * 2);
+      ctx.lineWidth = Math.max(2, 0.07 * cam.scale);
+      ctx.strokeStyle = "rgba(110,220,255,0.85)";
+      ctx.stroke();
+    }
+
+    // towers
+    const setup = state.phase === GamePhase.Setup;
+    for (const t of state.towers) {
+      if (t.dead) continue;
+      this.drawTower(state, t, setup);
+    }
+    // enemies
+    for (const e of state.enemies) {
+      if (!e.dead) this.drawEnemy(e);
+    }
+    // bullets
+    const bt = this.img("Bullets/Bullet.png");
+    const bte = this.img("Bullets/EnemyBullet.png");
+    for (const b of state.bullets) {
+      this.sprite(b.targetKind === "enemy" ? bt : bte, b.pos.x, b.pos.y, 0.4 * 1);
+    }
+    // hp bars on top
+    for (const t of state.towers) {
+      if (!t.dead && t.currentHp < t.maxHp) this.hpBar(t.pos.x, t.pos.y + 0.58, t.currentHp / t.maxHp);
+    }
+    for (const e of state.enemies) {
+      if (e.dead || e.hp >= e.maxHp) continue;
+      const s = e.isBoss ? BOSS_VISUAL_SCALE : 1;
+      this.hpBar(e.pos.x, e.pos.y + 0.5 * s + 0.08, e.hp / e.maxHp, 0.8 * s);
+    }
+    for (const t of state.towers) {
+      if (!t.dead && t.type === TowerType.Barricade && t.outpostNumber > 0) {
+        this.text(`#${t.outpostNumber}`, t.pos.x, t.pos.y + 0.78, 0.26, "#4d99ff");
+      }
+    }
+
+    // placement preview (ghost + range ring), green when valid
+    if (placing && view.preview) {
+      const pv = view.preview;
+      const cx = pv.cell.x + 0.5;
+      const cy = pv.cell.y + 0.5;
+      this.ring(cx, cy, pv.range, pv.valid ? OK_GREEN : RED, 0.35);
+      const st = TOWER_STATS[pv.type];
+      const src = pv.valid ? this.img(st.sprite) : this.tinted(st.sprite, [255, 102, 102]);
+      this.sprite(src, cx, cy, 1, 0.5);
+    }
+
+    // core HP text on hover (CoreHPDisplay)
+    const hc = view.hoverCell;
+    if (hc && hc.x >= CORE_GRID_POS.x && hc.x <= CORE_GRID_POS.x + 1 && hc.y >= CORE_GRID_POS.y && hc.y <= CORE_GRID_POS.y + 1) {
+      const f = state.life / state.initialLife;
+      this.text(`HP: ${state.life.toFixed(1)}/${state.initialLife.toFixed(1)}`, coreX - 1.2, coreY + 1.5, 0.3, f > 0.5 ? "#33ff33" : f > 0.2 ? "#ffff33" : "#ff3333");
+    }
+    // enemy / tower hp text on hover
+    if (hoverTower) {
+      this.text(`HP ${hoverTower.currentHp.toFixed(1)}/${hoverTower.maxHp.toFixed(1)}`, hoverTower.pos.x, hoverTower.pos.y - 0.75, 0.26, "#ffffff");
+    }
+  }
+
+  private drawTower(state: GameState, t: TowerState, setup: boolean): void {
+    const st = TOWER_STATS[t.type];
+    const offline = t.requiresSupply && t.isOffline && st.offlineSprite !== null;
+    const path = offline ? st.offlineSprite! : st.sprite;
+    // Tower.ComputePhaseBaseColor: towers from earlier waves are dim and 75% opaque during Setup
+    if (setup && t.placedWave !== state.wave) {
+      this.sprite(this.tinted(path, [128, 128, 128]), t.pos.x, t.pos.y, 1, 0.75);
+    } else {
+      this.sprite(this.img(path), t.pos.x, t.pos.y, 1);
+    }
+  }
+
+  private drawEnemy(e: EnemyState): void {
+    const path = ENEMY_SPRITES[e.kind];
+    const size = e.isBoss ? BOSS_VISUAL_SCALE : 1;
+    const src = e.slowMultiplier < 1 ? this.tinted(path, [153, 217, 255]) : this.img(path);
+    this.sprite(src, e.pos.x, e.pos.y, size);
+  }
+}
+
+// keep CellType referenced for readers: occupancy is drawn via the sprites above, not per cell
+void CellType;

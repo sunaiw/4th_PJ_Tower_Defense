@@ -31,7 +31,14 @@ export { FIXED_DT, createGame, step, runSteps, enterSetup, beginDefense, finishR
 export { applyCommand, type Command, type CommandResult } from "./commands";
 export { buildInitialMap, canPlaceTower, expandMap, getActiveSpawners, getInitialPath, isCellWalkable, isInsideField, hasWallTile } from "./map";
 export { findPath, hasValidPath, getCellDamageCost } from "./pathfinding";
-export { getPlacementRejectionReason, getPlacementCost, PLACEMENT_MESSAGES } from "./towers";
+export {
+  getPlacementRejectionReason,
+  getPlacementCost,
+  getDefinition,
+  canPlaceMoreInCurrentSetup,
+  isPlacementAllowedInCurrentPhase,
+  PLACEMENT_MESSAGES,
+} from "./towers";
 export { isTowerSupplied, getSupplyHops, canRelaySupply, hasAnyOutpost, recalculateSupplyNetwork } from "./supply";
 export { applyArmorReduction } from "./combat";
 export { selectRegularEnemyKind } from "./spawner";

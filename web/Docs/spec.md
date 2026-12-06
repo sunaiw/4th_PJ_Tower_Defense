@@ -1,6 +1,6 @@
 # ブラウザ版 仕様（spec.md）
 
-> 最終更新：2026-12-07（P0 完了時点）
+> 最終更新：2026-12-08（P2 完了時点）
 > 対象：`web/`（TypeScript + Vite + Canvas 2D）。Unity 版（リポジトリルートの `Assets/`）の移植。
 
 ## 1. 目的
@@ -9,7 +9,7 @@ Unity 版タワーディフェンスをブラウザ（PC のみ・マウス操�
 ロジック（`src/core`）と描画・入力（`src/render` `src/ui` `src/input`）を分離し、将来の CO-OP（P6）でホストだけが core を動かせる形にする。
 
 - 実装計画・決定表（方式、CO-OP 案A、公開方法、対象環境など）：[implementation-plan.md](./implementation-plan.md) の「0. 決定事項」を正とする。
-- 現在の到達点：P0（雛形・アート・数値テーブル）まで完了。ゲームロジックと描画は未実装。
+- 現在の到達点：P2（描画・入力・HUD の最小版）まで完了。タイトル・セーブ・ポーズ・報酬カード UI は P3。
 
 ## 2. P0 で用意したもの
 
@@ -173,3 +173,86 @@ Wave 終了＝スポーン完了（最後の 1 体の後も `spawnInterval` 1 �
 ### 6.7 テスト
 
 `tests/data.test.ts`（P0、12 件）に加え、`placement.test.ts`（18：RNG・配置可否・供給 BFS・Offline カスケード・A*・脅威回避）、`combat.test.ts`（15：アーマー・回復上限・スプラッシュ・フロスト・貫通・敵弾・コア被弾・スポナー）、`flow.test.ts`（26：出現テーブルの分布・壁解放とスポナー・Wave 進行・報酬・アビリティ・セーブ往復・固定シード最大 8 Wave のスモーク（seed 2026 は Wave 5 のボスを越え、Wave 6 でゲームオーバー））。合計 71 件。
+
+## 7. 描画・入力・HUD（P2：`src/render` `src/input` `src/ui` `src/session.ts` `src/main.ts`）
+
+core には触れず、すべて「入力 → Command → `applyCommand`」「描画は state を読むだけ」で動く。
+
+### 7.1 構成
+
+| ファイル | 役割 |
+|---|---|
+| `session.ts` | state・倍速・一時停止・固定ステップ蓄積器。`dispatch(cmd)` が `applyCommand` を呼び、拒否理由をトーストにする（core が同じ文言の toast イベントを出していれば二重表示しない）。`advanceAccumulator` は純関数（実フレーム差を 0.1 秒で頭打ち、1 フレーム最大 30 ステップ） |
+| `render/camera.ts` | `CameraFitter` の移植（純関数）。`fitCamera` / `worldToScreen` / `screenToWorld` / `screenToCell` / `hudBarPx` |
+| `render/renderer.ts` | Canvas 2D 描画。画像補間オフ、devicePixelRatio 対応 |
+| `render/sprites.ts` | 敵種別 → スプライト表、ボス表示倍率 1.8 |
+| `input/mapping.ts` | マウス・キー → 意図の純関数（`resolveLeftClick` / `resolveRightClick` / `resolveKey` / `isCardAvailable`） |
+| `input/preview.ts` | 配置プレビュー（`getPlacementPreview`：core の `getPlacementRejectionReason` + コスト判定 + 射程リング） |
+| `input/controller.ts` | DOM イベントの受け口。選択中カード・ホバーセル・射程トグルを持つ |
+| `ui/hud.ts` `ui/hud.css` | DOM の HUD。色は UITheme.cs の値を CSS 変数にした |
+| `debug.ts` | `?autotest` フック（下記） |
+
+core への追加は `index.ts` の再公開のみ（`getDefinition` `canPlaceMoreInCurrentSetup` `isPlacementAllowedInCurrentPhase`）。ロジックは変えていない。
+
+### 7.2 カメラ（CameraFitter）
+
+- 画面中心 = フィールド中心（ワールド (0,0)）。`orthoSize = max(幅条件, 高さ条件) × 1.02`。幅条件 = `フィールド幅/2/アスペクト`、高さ条件 = `フィールド高/2 / (1 − 2×バー比)`。
+- HUD バー高さは `54 × sqrt((W/1920)×(H/1080))` px（Unity の CanvasScaler 基準 1920×1080・match 0.5 と同じ）。DOM の HUD は同じ値を CSS 変数 `--bar-h` / `--u`（スケール係数）で使うので、カメラと HUD のずれがない。
+- リサイズで再フィット。キャンバスの内部解像度は CSS サイズ × devicePixelRatio。
+
+### 7.3 描画内容
+
+地形（床 / 森。`RegionTile` と同じく 1024px テクスチャを 16×16 に分割しセル座標 mod 16 で選ぶ。簡易の森の縁＝森に接する床セルを暗くするだけ。本来の ForestEdge は P4）、スポナー（有効なものだけ。Unity の `SetActive(isUnlocked)`）、コア（2×2、Core Shield 中は水色の輪）、タワー（供給切れ Offline は専用スプライト。Setup 中に過去 Wave 配置のものは暗く 75% 透明＝`ComputePhaseBaseColor`）、Outpost の `#n`（青）、敵（スロー中は水色に着色、ボスは 1.8 倍）、弾（`Bullet.png` / `EnemyBullet.png`、0.4 倍）、HP バー（減っているタワー・敵だけ）、射程リング、供給ゾーン、配置プレビュー、コア HP テキスト（コアにホバー）、タワー HP（ホバー）。
+
+- 射程リング：ホバー中のタワー（カード未選択時）とクリックでトグルしたタワーに青（0.2,0.5,1.0,0.35）。
+- 供給ゾーン：Outpost 以外のカードを選択中、`canRelaySupply` なタワーを中心に半径 2.5 の緑リング（Unity の `UpdateSupplyZoneOverlay`。自分の Outpost がまだ無いときは出さない）。
+- 配置プレビュー：射程リング（有効＝緑、無効またはコスト不足＝赤）と半透明ゴースト（無効は赤み）。Outpost のリング半径は 0.5、他は基本射程 × (1 + Range UP 回数 × 0.1)。
+- 操作は空間的に「プレイヤー 0」固定（CO-OP の所有者色・シルエット・Union は P6）。
+
+### 7.4 操作
+
+| 操作 | 動作 | Unity との差 |
+|---|---|---|
+| HUD カードをクリック | そのタワーを選択（もう一度クリックで解除）。選択中は Setup なら全種、Defense なら Outpost だけ | Unity はカードをフィールドへドラッグ＆ドロップ。ブラウザ版は「選択 → 左クリックで配置」に変更。選択は配置後も維持（連続配置のため） |
+| 左クリック（カード選択中） | `placeTower` Command | 同じ |
+| 左クリック（未選択でタワー上・Setup） | 射程リングのトグル | 同じ（`Tower.OnMouseOver`） |
+| 右クリック（タワー上） | `sellTower`。Setup のみ、今 Wave に置いたタワーと Outpost は全額返金 | 同じ。Defense 中に押すと core が拒否し、その理由をトースト表示 |
+| 右クリック（空き地・カード選択中） | 選択解除 | 追加 |
+| `1`〜`6` | カードを選択（カードの並び順：Tower, Tank, Healer, Splash, Frost, Outpost） | Unity にない追加 |
+| `Esc` | 選択解除と射程トグルの解除 | 追加 |
+| `Space` / `Enter` | Setup で Wave Start | 追加 |
+| `P` | 一時停止 / 再開 | 追加（Unity はボタンのみ） |
+| `F` | 倍速を切り替え（×1 → ×1.2 → ×1.5 → ×2 → ×3 → ×1） | 追加（Unity はボタンのみ） |
+| Reward フェーズ中の `1`〜`3` | 報酬を選ぶ | 暫定 UI 用の追加 |
+
+拒否理由は `applyCommand` の返り値（または core の toast イベント）をそのままトースト（右上、1.6 秒、`HUDManager.ToastDuration`）に出す。
+
+### 7.5 HUD（HUDManager / GameSpeedController に対応）
+
+- 上バー：`WAVE: n`（水色）、`PHASE: SETUP|DEFENSE|REWARD`（Setup 水色 / Defense 赤 / Reward 金。GameOver 中は空）、右に `LIFE: x/y`、`COST: a/b`（b＝`getMaxCostForWave`）。`LIFE` は Unity では HUD になくコアのホバー表示だけだが、見やすさのため上バーにも出した（追加）。
+- Wave Start ボタン：Setup 中のみ、画面上部中央。
+- 下バー：タワーカード 6 枚（アイコン + `Tower (Cost: 2)` / 未解禁 `Healer (W3)` / Outpost は `Outpost (3 Left)` → `Outpost (Max)`。使えないカードは 40% 透明で操作不可）、右端に倍速 `x1` ボタンと `PAUSE`/`PLAY` ボタン。
+- 下バーのすぐ上の右側に、獲得した報酬のチップ（`Damage UP: 2` など、1 以上のものだけ）。
+- Unity の 9-slice スプライト（`UI_Panel` など）は使わず、色と枠線の CSS で近似した（P4 で見た目を詰める）。
+
+### 7.6 暫定の Reward / GameOver UI
+
+P3 で報酬カード UI・ゲームオーバー UI に置き換える前提の最小版。
+- Reward フェーズ：画面中央に提示された 3 枚のカード（タイトル・説明）をボタンで表示。クリックまたは `1`〜`3` で `pickReward`。
+- GameOver：`GAME OVER` / `Reached Wave n` / `Restart` ボタン（新しいシードで最初からやり直し）。
+
+### 7.7 ゲームループ
+
+`requestAnimationFrame` ごとに `session.update(実経過秒)`：`min(実経過, 0.1) × 倍速` を蓄積し、1/60 秒ずつ `step`。一時停止中は蓄積しない。GameOver 後は core 側が `step` を無視する。
+
+### 7.8 検証用フック（`?autotest`）
+
+URL パラメータ付きのときだけ有効（通常起動では何もしない）。`debug.ts`。
+`?autotest=place`：Outpost(10,0)・Tower(12,-1)・Tank(8,0)・Tower(6,-1) を Command で配置（コスト 6 のため最後の Tower は「Not enough cost」で拒否される）。`?autotest=wave&ff=秒`：加えて Wave Start し、描画前にその秒数だけ `step` を進める。`&hover=x,y&select=n`（n は 1 始まりのカード番号）でホバーセルとカード選択を偽装、`&speed=n` で倍速インデックス。`window.__td = {session, input}` を公開。ヘッドレス Edge のスクリーンショット確認に使った（ホバー・クリックの実操作はヘッドレスでは行っていない）。
+
+### 7.9 判断・未対応
+
+- ゴースト・リングは Unity と同じ値（緑 0,1,0,0.35 / 赤 1,0,0,0.35、ゴースト 0.5 透明）だが、リングの塗りは「内側 0.12、縁取りくっきり」を Canvas の fill + stroke で近似しただけ（Unity は 256px の円スプライト）。
+- タワーの向き回転、被弾・撃破・弾のエフェクト、Offline 通知バナー、Outpost 破壊警告は未実装（Offline は見た目のスプライト切替のみ）。
+- 敵の HP は Unity ではテキストでホバー表示だが、ブラウザ版は減ったときに常時バー表示（指示による）。タワー・コアの HP テキストはホバー時にも出す。
+- P2 のテスト：`tests/render-camera.test.ts`（8）、`tests/input-mapping.test.ts`（13）、`tests/session.test.ts`（8）。

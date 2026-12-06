@@ -2,7 +2,7 @@
 
 > 対象：Unity版（`Assets/Scripts`、約15,000行・40ファイル）を HTML/TypeScript に移植する
 > 計画：Opus ／ 実装：Sonnet（advisor に Opus）
-> 最終更新：2026-12-08（P1 完了：core 実装、テスト 71 件）
+> 最終更新：2026-12-08（P2 完了：描画・入力・HUD の最小版、テスト 100 件）
 
 ## 0. 決定事項
 
@@ -109,7 +109,10 @@ web/
 - スポナー、Wave 進行、Wave 間の回復、エリア解放
 - テスト：配置可否、供給 BFS、A* の経路と脅威回避、ダメージ計算、Wave テーブルの抽選、決まったシードで数 Wave を回した結果のスナップショット
 
-### P2：描画と入力（遊べる最小版）
+### P2：描画と入力（遊べる最小版）　**完了（2026-12-08）**
+- 結果：`src/render/`（camera・renderer・sprites）、`src/input/`（mapping・preview・controller）、`src/ui/`（hud.ts・hud.css）、`src/session.ts`、`src/main.ts`、`src/debug.ts`（`?autotest`）を実装。操作・HUD・Unity との差は `spec.md` 7 章。テスト 29 件追加（合計 100 件）。typecheck・test・build が通る
+- 確認：ヘッドレス Edge でビルド成果物のスクリーンショットを撮り、地形・コア・スポナー・タワー・敵・HUD・配置プレビュー（有効／無効）・供給リング・Reward 暫定 UI の表示を目視確認した
+- 未実施：実際のマウス操作（クリック・右クリック売却・ドラッグ）とキー入力のブラウザ確認、Chrome / Firefox での確認、長時間プレイ、60fps 維持の計測。報酬・タイトル・セーブは P3、森の縁の本来の見た目・UI スプライトは P4
 - Canvas 描画（地形・タワー・敵・弾・射程・HPバー）、カメラのフィット
 - マウスで配置・売却、最小限の HUD（ライフ・コスト・Wave・開始ボタン・倍速）
 
