@@ -96,3 +96,80 @@ CO-OP 専用の数値は、同じファイル内で `CO-OP ONLY` とコメント
 - 敵・タワーの移動・攻撃の細かいしきい値（経路追従の到達判定 0.05、軸揃え判定 0.005 など）は、ロジック実装（P1）の際に `Enemy.cs` から直接移す。データ表には入れていない。
 - `Core.prefab` / `EnemySpawner.prefab` が参照するスプライトの確認（上記の推定を P2 で確定する）。
 - タワーの Offline スプライト・所有者シルエット（`TowerOwnerSilhouette.png`）の使い方は CO-OP（P6）で確認する。
+
+## 6. core API（P1：`src/core/`）
+
+ロジックのみ（DOM・Canvas・`window`・`performance`・`Math.random` 不使用）。Unity の各関数に対応するコメントを関数ごとに付けてある。
+
+### 6.1 使い方
+
+```ts
+const state = createGame({ seed: 1234 });          // Setup フェーズ・Wave 1 から開始
+applyCommand(state, { type: "placeTower", towerType: TowerType.Normal, cell: { x: 0, y: 0 } }, 0);
+applyCommand(state, { type: "startWave" }, 0);
+step(state, FIXED_DT);                              // 固定 1/60 秒。倍速 = 1 フレームに複数回呼ぶ
+const events = drainEvents(state);                  // 表示側が毎フレーム取り出す
+```
+
+- 時間は `step(state, dt)` の引数だけ。`state.time` が `Time.time` の代わり。`GameOver` 後の `step` は何もしない。
+- 乱数は `state.rng`（mulberry32 の uint32 1 個）。同じシード＋同じ Command 列なら結果は完全に同じ（テストで確認）。
+- `state` は JSON にできる素のデータ（`Map`/`Set`/クラスなし）。供給キャッシュ `state.supply` は `Record<towerId, hops>`。
+
+### 6.2 state の形（`GameState`）
+
+| フィールド | 内容 |
+|---|---|
+| `phase`, `wave`, `life`, `initialLife`, `cost`, `coreShieldActive`, `killCounts[owner]`, `mapExpandedWave` | `GameManager` の状態 |
+| `isCoop`（常に false）, `players[]`（`[{id:0}]`）, `config.abilitiesEnabled`（既定 false。CO-OP で true にする） | CO-OP 用の枠は残してある |
+| `map.walls[]`（森タイルの有無）, `map.occ[]`（`CellType`。コア・スポナーの 2×2 は壁タイルの上に上書き） | フィールド 36×18、`cellIndex(x,y)` |
+| `towers[]`（`ownerId`・`placedWave`・`requiresSupply`・`isOffline`・`offlineGraceTimer`・各バフのタイマーなど）, `enemies[]`, `bullets[]` | エンティティ（死んだものは即リストから除く） |
+| `placedCounts[TowerType]`, `nextOutpostNumber[owner]`, `supply`, `spawner`, `rewardCounts[RewardType]`, `rewardOffer`, `abilities`（loadouts／cooldowns） | 各マネージャの状態 |
+| `events[]` | `drainEvents` で取り出す（上限 4000 件、超えたら古いものから捨てる） |
+
+座標：セル `(cx, cy)` の中心がワールド `(cx+0.5, cy+0.5)`（Unity の `GetCellCenterWorld`、cellSize 1）。
+
+### 6.3 Command（`applyCommand(state, cmd, playerId) → {ok:true} | {ok:false, reason}`）
+
+| type | 内容 | Unity 対応 |
+|---|---|---|
+| `placeTower {towerType, cell}` | 配置。理由文は `GetPlacementRejectionReason` と同じ英語（下記） | `TowerManager.TryPlaceTower`（解禁 Wave の判定は Unity では `StartDragPlacement` にあるが、権威を core に置くためここで行う） |
+| `sellTower {towerId}` | 売却（Setup のみ。今 Wave に置いたタワーと全 Outpost だけ全額返金） | `Tower.TrySell` |
+| `startWave` | Setup → Defense、スポーン開始 | `GameManager.StartDefensePhase` |
+| `pickReward {index}` | 報酬を選び、Wave+1 で次の Setup へ | `RewardManager.SelectReward` |
+| `useAbility {slot, position}` | Operator Ability 発動（Defense のみ） | `OperatorAbilityManager.TryActivateAbility` |
+| `setLoadout {slot1, slot2}` | アビリティ装備（Setup のみ） | `SetLoadout` |
+
+拒否理由（`reason`）：`Cannot place here` / `An enemy is standing here` / `Out of outpost supply range` / `This would block the path to the core`（この 4 つは `toast` イベントも出す）、`Not enough cost to place this item!`、`Placement limit (N) reached for <Type> in this setup phase!`、`Cannot place <Type> before Wave N!`、`Cannot place <Type> during <Phase> phase.`（Unity ではログのみの文言）、`Cannot refund tower placed in previous waves.` など。
+
+### 6.4 イベント（`GameEvent`）
+
+`toast` / `phaseChanged` / `waveStarted` / `waveCleared` / `mapExpanded` / `enemySpawned` / `enemyKilled` / `enemyReachedCore` / `bulletFired` / `towerPlaced` / `towerSold` / `towerDestroyed` / `towerOffline` / `towerOnline` / `coreDamaged`（`shielded` 付き）/ `coreHealed` / `rewardOffered` / `rewardPicked` / `abilityUsed` / `gameOver`。
+オートセーブは `phaseChanged`（phase = Setup）、セーブ削除は `gameOver` を契機に表示側が行う（core は保存先に触れない）。
+
+### 6.5 1 ステップの順序（`step`）
+
+アビリティのクールダウン → スポナー → タワー（供給状態・デバフ・攻撃/回復）→ 敵（移動・ターゲット・射撃）→ 弾（移動・着弾）→ Wave 終了判定。Unity は `Update` の実行順が不定なので、この順序を採用した。
+Wave 終了＝スポーン完了（最後の 1 体の後も `spawnInterval` 1 秒待つ）かつ敵 0 体。終了時に `ExpandMap(wave)` → Reward フェーズ → 3 枚提示。
+
+### 6.6 判断したこと・Unity との差
+
+1. **円距離判定**：`Enemy.OnTriggerEnter2D/Stay2D`（ボスが触れたタワーをロック）は、ボスの 1×1 コライダー ×1.8 とタワーの 1×1 トリガーの重なりを「中心間距離 ≤ 0.9 + 0.5 = 1.4」で置き換えた（`BOSS_CONTACT_RADIUS`）。Unity は箱同士なので斜め方向はやや広く判定される。それ以外の物理判定は元から距離計算。
+2. **Operator Ability はシングルでは無効**（Unity と同じ。Unity は `IsCoop` が false だと即 return）。`config.abilitiesEnabled` の既定は false で、P6 の CO-OP で true にする。テストでは明示的に true にしている。Sync Combo は 2 人必要なので未実装（`// TODO(P6)`）。クールダウンはフェーズ問わず進む。
+3. **Unity の癖をそのまま移したもの**：
+   - 敵（Enemy1/2/4/5）は一度ターゲットを掴むと、倒れるまで射程外でも撃ち続ける（`targetSearchCooldown` をリセットした直後に `<= 0` を判定するため、キャッシュが空のときしか再検索しない）。タワー側は 0.2 秒ごとに射程外を検知して捨てる。
+   - `AddCost`（売却返金）は撃破ボーナスで増えたコストも「その Wave の上限」まで切り詰める。
+   - `Tower.fireCooldown` は Setup 中も減り続け、Defense 開始直後に即射撃する。
+   - 脅威コストの A* 加算は `Mathf.RoundToInt`（偶数丸め）。
+   - Core Shield は「次 Wave だけ」と説明されるが実際は被弾するまで持続する。
+4. **Unity と変えたもの**：
+   - `HasValidPath`（配置可否の経路チェック）は脅威コストを付けずに探索する。Unity は付けるが、探索ノード数は最大 648 で上限 2000 に届かないため到達可否は同じ。
+   - 同一フレームに複数の弾が同じ敵を倒しても二重に撃破を数えない（死亡フラグ）。
+   - セーブからのロードでは、Setup 開始時の「全タワー 50% 回復」を再実行しない（Unity はロード後の最初の Setup イベントでもう一度回復してしまう。往復で状態が変わらないほうを優先。タワーの並び順（Outpost が先頭になる）と内部 ID は変わる）。
+   - ゲームオーバーになった `step` 以降はその時点で全処理を止める（Unity は GameOver 後も敵が移動し続ける）。
+   - セーブ JSON は Unity の項目に加え、`rng`（乱数状態）と `loadouts`（アビリティ装備）を任意項目として持つ。`savedAtUtc` は呼び出し側が渡す（core は時計を読まない）。敵・タワーの内部 ID は保存しない（ロード後に振り直す）。
+5. **Siege Marker・CO-OP 専用ルール**は `TODO(P6)` コメントで残した：個人コスト／Union Power／Transfer、Union 承認、Relay Extension／Interlink（供給 BFS の `usedAllyRelay` 状態は移植済みだが `isCoop=false` では発火しない）、報酬の交互選択、Siege Marker、Sync Combo、Offline 猶予 5 秒、Rescue 集計。
+6. **敵 ID／タワー ID**はそれぞれ 1 から連番（`ushort` の再利用ロジックは不要なので入れていない）。P6 でネットワーク ID が必要になったらそのまま使える。
+
+### 6.7 テスト
+
+`tests/data.test.ts`（P0、12 件）に加え、`placement.test.ts`（18：RNG・配置可否・供給 BFS・Offline カスケード・A*・脅威回避）、`combat.test.ts`（15：アーマー・回復上限・スプラッシュ・フロスト・貫通・敵弾・コア被弾・スポナー）、`flow.test.ts`（26：出現テーブルの分布・壁解放とスポナー・Wave 進行・報酬・アビリティ・セーブ往復・固定シード最大 8 Wave のスモーク（seed 2026 は Wave 5 のボスを越え、Wave 6 でゲームオーバー））。合計 71 件。

@@ -2,7 +2,7 @@
 
 > 対象：Unity版（`Assets/Scripts`、約15,000行・40ファイル）を HTML/TypeScript に移植する
 > 計画：Opus ／ 実装：Sonnet（advisor に Opus）
-> 最終更新：2026-12-07（P0 完了）
+> 最終更新：2026-12-08（P1 完了：core 実装、テスト 71 件）
 
 ## 0. 決定事項
 
@@ -100,7 +100,9 @@ web/
 - `web/` の雛形（Vite・TS・Vitest・ESLint は不要）、`public/art/` へ PNG をコピー
 - Prefab とシーンの YAML から数値を抜き出し、`src/core/data/` に定数として書き出す。仕様書との差分を `spec.md` に記録する
 
-### P1：core（シングルプレイのロジック）
+### P1：core（シングルプレイのロジック）　**完了（2026-12-08）**
+- 結果：`src/core/` に state / rng / step / commands / map / pathfinding / supply / towers / enemies / combat / spawner / rewards / abilities / save / index を実装（表示側から使う API・Command・イベント・Unity との差は `spec.md` 6 章）。`tests/` に 59 件を追加（data.test.ts と合わせて 71 件）。typecheck・test・build が通る
+- 未実施：ブラウザでの実プレイ確認なし（描画・入力は P2）。`npm run build` の成果物はまだ core を import していない。CO-OP 専用ルール・Sync Combo・Siege Marker は `TODO(P6)` として未移植。Unity 実機との数値比較は行っていない（乱数の系列が別物のため同一シードでの照合は不可）
 - state・RNG・固定ステップ・Command
 - マップ、A*、配置判定、供給ネットワーク、Offline カスケード
 - タワー 6 種（Tower / Tank / Splash / Frost / Healer / Barricade）、敵（Enemy1〜5、BarricadeBuster、Boss）、弾、アーマー、デバフ、回復上限
@@ -112,7 +114,7 @@ web/
 - マウスで配置・売却、最小限の HUD（ライフ・コスト・Wave・開始ボタン・倍速）
 
 ### P3：報酬・アビリティ・セーブ
-- 報酬フェーズと報酬カード UI、Operator Ability とロードアウト UI
+- 報酬フェーズと報酬カード UI（Operator Ability とロードアウト UI は Unity 同様 CO-OP 専用のため P6 に移す）
 - セーブ・ロード（localStorage）、タイトル（CONTINUE / START）、ポーズ、ゲームオーバー
 
 ### P4：仕上げ
