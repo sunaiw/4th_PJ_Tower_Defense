@@ -1,0 +1,114 @@
+/* Title / reward / tutorial / pause / game over. Sizes are Unity canvas units times --u (set on #screens). */
+#screens {
+  z-index: 10;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif;
+  font-weight: bold;
+  color: #fff;
+  user-select: none;
+  --u: 1;
+}
+#screens [hidden] { display: none !important; }
+#screens .screen { position: absolute; inset: 0; pointer-events: auto; }
+#screens .abs { position: absolute; transform: translate(-50%, -50%); }
+#screens .txt { text-align: center; white-space: pre-line; display: flex; align-items: center; justify-content: center; }
+#screens .white { color: #fff; }
+#screens .gold { color: #ffd673; }
+#screens .red { color: rgb(255, 77, 77); text-shadow: 0 0 calc(12px * var(--u)) rgba(0, 0, 0, 0.6); }
+#screens .warn, #screens .hint { color: rgb(255, 191, 102); font-weight: normal; }
+#screens .status.ok { color: rgb(102, 255, 128); }
+#screens .status.fail { color: rgb(255, 120, 100); }
+
+/* title */
+#screens .title { background: #0a0d17; z-index: 5; }
+#screens .title-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: auto; pointer-events: none; }
+#screens .logo {
+  width: calc(1200px * var(--u));
+  text-align: center;
+  font-size: calc(96px * var(--u));
+  letter-spacing: calc(6px * var(--u));
+  color: rgb(255, 242, 199);
+  -webkit-text-stroke: calc(4px * var(--u)) rgb(222, 160, 40);
+  paint-order: stroke fill;
+  text-shadow: calc(5px * var(--u)) calc(5px * var(--u)) calc(6px * var(--u)) rgba(0, 0, 0, 0.8);
+}
+#screens .divider { pointer-events: none; image-rendering: auto; }
+#screens .overlay-dark { background: rgba(5, 8, 15, 0.94); }
+
+/* buttons (flat fallback; sprites come from theme.css) */
+#screens .ui-btn {
+  font: inherit;
+  color: rgb(255, 245, 217);
+  background: rgb(51, 69, 97);
+  border: 2px solid rgba(255, 219, 133, 0.9);
+  border-radius: calc(6px * var(--u));
+  cursor: pointer;
+  padding: 0;
+}
+#screens .pause .ui-btn, #screens .gameover .ui-btn, #screens .tut-next { color: #fff; }
+#screens .ui-btn:hover:not(:disabled) { background: rgb(82, 107, 148); }
+#screens .ui-btn:active:not(:disabled) { background: rgb(36, 48, 71); }
+#screens .ui-btn:disabled { opacity: 0.5; cursor: default; }
+html.sprites #screens .ui-btn:disabled { opacity: 1; color: rgba(255, 255, 255, 0.55); }
+
+/* dimmers */
+#screens .dim { position: absolute; inset: 0; background: rgba(5, 8, 15, 0.72); }
+#screens .over-dim { background: rgba(5, 8, 15, 0.82); }
+
+/* reward */
+#screens .reward { background: rgba(5, 8, 15, 0.8); }
+#screens .reward-card {
+  font: inherit;
+  color: #fff;
+  background: rgb(82, 107, 148);
+  border: 2px solid rgba(255, 219, 133, 0.9);
+  border-radius: calc(8px * var(--u));
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(16px * var(--u));
+  padding: calc(34px * var(--u)) calc(30px * var(--u)) calc(18px * var(--u));
+  box-sizing: border-box;
+  text-align: center;
+}
+#screens .reward-card:hover { background: rgb(120, 150, 200); }
+#screens .reward-card .t { font-size: calc(36px * var(--u)); color: #ffd673; }
+#screens .reward-card .d { font-size: calc(26px * var(--u)); font-weight: normal; color: rgb(230, 235, 245); white-space: pre-line; }
+#screens .reward-card .k { font-size: calc(18px * var(--u)); color: #c79e4d; margin-top: auto; }
+
+/* tutorial: transparent blocker (the .screen itself) + panel 760x260 bottom-centre, 90 above the bottom */
+#screens .tutorial { background: transparent; }
+#screens .tut-panel {
+  position: absolute;
+  left: 50%;
+  bottom: calc(90px * var(--u));
+  transform: translateX(-50%);
+  width: calc(760px * var(--u));
+  min-height: calc(260px * var(--u));
+  padding: calc(20px * var(--u)) calc(20px * var(--u)) calc(84px * var(--u));
+  background: rgba(18, 23, 33, 0.9);
+  border: 2px solid rgba(255, 219, 133, 0.9);
+  border-radius: calc(8px * var(--u));
+  box-sizing: border-box;
+}
+#screens .tut-body {
+  position: static;
+  transform: none;
+  justify-content: flex-start;
+  align-items: flex-start;
+  text-align: left;
+  font-weight: normal;
+  line-height: 1.2;
+}
+#screens .tut-indicator { position: absolute; left: calc(30px * var(--u)); bottom: calc(20px * var(--u)); color: rgb(204, 204, 204); font-weight: normal; }
+#screens .tut-next {
+  position: absolute;
+  right: calc(30px * var(--u));
+  bottom: calc(20px * var(--u));
+  width: calc(140px * var(--u));
+  height: calc(44px * var(--u));
+  font-size: calc(20px * var(--u));
+}

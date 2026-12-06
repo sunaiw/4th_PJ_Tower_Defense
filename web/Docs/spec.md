@@ -1,6 +1,6 @@
 # ブラウザ版 仕様（spec.md）
 
-> 最終更新：2026-12-08（P2 完了時点）
+> 最終更新：2026-12-08（P3・P4 完了時点）
 > 対象：`web/`（TypeScript + Vite + Canvas 2D）。Unity 版（リポジトリルートの `Assets/`）の移植。
 
 ## 1. 目的
@@ -9,7 +9,7 @@ Unity 版タワーディフェンスをブラウザ（PC のみ・マウス操�
 ロジック（`src/core`）と描画・入力（`src/render` `src/ui` `src/input`）を分離し、将来の CO-OP（P6）でホストだけが core を動かせる形にする。
 
 - 実装計画・決定表（方式、CO-OP 案A、公開方法、対象環境など）：[implementation-plan.md](./implementation-plan.md) の「0. 決定事項」を正とする。
-- 現在の到達点：P2（描画・入力・HUD の最小版）まで完了。タイトル・セーブ・ポーズ・報酬カード UI は P3。
+- 現在の到達点：P4 まで完了（タイトル・セーブ/ロード・ポーズ・ゲームオーバー・報酬カード UI・チュートリアル・森の縁・UI スプライト）。次は P5（公開）。
 
 ## 2. P0 で用意したもの
 
@@ -219,11 +219,11 @@ core への追加は `index.ts` の再公開のみ（`getDefinition` `canPlaceMo
 | 右クリック（タワー上） | `sellTower`。Setup のみ、今 Wave に置いたタワーと Outpost は全額返金 | 同じ。Defense 中に押すと core が拒否し、その理由をトースト表示 |
 | 右クリック（空き地・カード選択中） | 選択解除 | 追加 |
 | `1`〜`6` | カードを選択（カードの並び順：Tower, Tank, Healer, Splash, Frost, Outpost） | Unity にない追加 |
-| `Esc` | 選択解除と射程トグルの解除 | 追加 |
+| `Esc` | 8.2 を参照（ポーズメニューの開閉。選択中は先に選択解除） | Unity は ESC でポーズメニュー |
 | `Space` / `Enter` | Setup で Wave Start | 追加 |
 | `P` | 一時停止 / 再開 | 追加（Unity はボタンのみ） |
 | `F` | 倍速を切り替え（×1 → ×1.2 → ×1.5 → ×2 → ×3 → ×1） | 追加（Unity はボタンのみ） |
-| Reward フェーズ中の `1`〜`3` | 報酬を選ぶ | 暫定 UI 用の追加 |
+| Reward フェーズ中の `1`〜`3` | 報酬を選ぶ | 追加 |
 
 拒否理由は `applyCommand` の返り値（または core の toast イベント）をそのままトースト（右上、1.6 秒、`HUDManager.ToastDuration`）に出す。
 
@@ -233,13 +233,11 @@ core への追加は `index.ts` の再公開のみ（`getDefinition` `canPlaceMo
 - Wave Start ボタン：Setup 中のみ、画面上部中央。
 - 下バー：タワーカード 6 枚（アイコン + `Tower (Cost: 2)` / 未解禁 `Healer (W3)` / Outpost は `Outpost (3 Left)` → `Outpost (Max)`。使えないカードは 40% 透明で操作不可）、右端に倍速 `x1` ボタンと `PAUSE`/`PLAY` ボタン。
 - 下バーのすぐ上の右側に、獲得した報酬のチップ（`Damage UP: 2` など、1 以上のものだけ）。
-- Unity の 9-slice スプライト（`UI_Panel` など）は使わず、色と枠線の CSS で近似した（P4 で見た目を詰める）。
+- UI スプライトは P4 で 9-slice 化した（8.6）。
 
-### 7.6 暫定の Reward / GameOver UI
+### 7.6 Reward / GameOver UI
 
-P3 で報酬カード UI・ゲームオーバー UI に置き換える前提の最小版。
-- Reward フェーズ：画面中央に提示された 3 枚のカード（タイトル・説明）をボタンで表示。クリックまたは `1`〜`3` で `pickReward`。
-- GameOver：`GAME OVER` / `Reached Wave n` / `Restart` ボタン（新しいシードで最初からやり直し）。
+P2 の暫定 UI は P3 で本実装に置き換えた（8 章）。
 
 ### 7.7 ゲームループ
 
@@ -253,6 +251,80 @@ URL パラメータ付きのときだけ有効（通常起動では何もしな�
 ### 7.9 判断・未対応
 
 - ゴースト・リングは Unity と同じ値（緑 0,1,0,0.35 / 赤 1,0,0,0.35、ゴースト 0.5 透明）だが、リングの塗りは「内側 0.12、縁取りくっきり」を Canvas の fill + stroke で近似しただけ（Unity は 256px の円スプライト）。
-- タワーの向き回転、被弾・撃破・弾のエフェクト、Offline 通知バナー、Outpost 破壊警告は未実装（Offline は見た目のスプライト切替のみ）。
+- タワーの向き回転・被弾/撃破/弾のエフェクト・Offline 通知バナー・Outpost 破壊警告：P4 で Unity を調べた結果、シングルプレイにはどれも存在しない（8.7）。
 - 敵の HP は Unity ではテキストでホバー表示だが、ブラウザ版は減ったときに常時バー表示（指示による）。タワー・コアの HP テキストはホバー時にも出す。
 - P2 のテスト：`tests/render-camera.test.ts`（8）、`tests/input-mapping.test.ts`（13）、`tests/session.test.ts`（8）。
+
+## 8. タイトル・セーブ・ポーズ・報酬・チュートリアル・テーマ（P3・P4）
+
+### 8.1 構成
+
+| ファイル | 役割 |
+|---|---|
+| `src/flow.ts` | 画面遷移の状態機械（DOM なし）。`screen: "title" \| "game"`、上書き確認、ポーズ、`skipTutorial`、オートセーブ／セーブ削除、`blocking`。Unity のシーン遷移（TitleScene ⇄ MainGame）の代わり。`tryRestore` / `validateSave` はセーブ復元の保護 |
+| `src/tutorial.ts` | `TutorialUI` のロジック（DOM なし）とページ文言 |
+| `src/ui/saveStorage.ts` | `SaveSystem` の保存先を localStorage にしたラッパー（`Storage` を注入できる）。キー `tower-defense.savegame` |
+| `src/ui/screens.ts` `screens.css` | タイトル・報酬カード・チュートリアル・ポーズ・ゲームオーバーの DOM。座標は Unity の anchoredPosition / sizeDelta（基準 1920×1080、中心原点）に `--u` を掛けた値 |
+| `src/ui/theme.ts` `theme.css` | UITheme の 9-slice スプライト（8.6） |
+| `src/render/forest.ts` | ForestEdge シェーダーの CPU 移植（8.5） |
+| `src/session.ts` | `blocked`（モーダル画面でシミュレーションを止める）、`setState`（ロード／新規）を追加 |
+
+### 8.2 画面遷移と操作
+
+- 起動時はタイトル。`?autotest` 付きの検証用 URL だけが直接ゲームに入る。
+- **タイトル**：背景 `TitleBackground`、ロゴ `TOWER DEFENSE`（金の縁取り）、区切り線、`CONTINUE`（セーブが無い・読めないときは無効）、`START`。
+  - `START`：セーブがあれば「Starting a new game will overwrite your saved game. Continue?」＋ `START NEW GAME` / `CANCEL`。セーブが無ければそのまま開始。新規開始時は先にセーブを削除する（`StartNewGame`）。
+  - `CONTINUE`：セーブを復元（`SkipTutorial = true`）。壊れていて復元できなければタイトルに留まり赤系の注意文を出す（セーブデータは消さない）。
+  - **QUIT は無い**（ブラウザではタブを閉じるだけで、`Application.Quit` に相当する操作がない）。モード選択・CO-OP ボタンも無い（シングル専用）。
+- **ポーズメニュー**（`PauseMenuUI`）：`Esc` または HUD 右下の `MENU` ボタン。`PAUSED` / `RESUME` / `SAVE`（Setup 中のみ有効、無効時は「Save is available during the Setup phase.」）/ `SAVE & TITLE`（Setup 以外では `TITLE` 表記になり保存せずに戻る）。`SAVE` 成功で「SAVED」、失敗で「SAVE FAILED」を 1.5 秒表示。**QUIT GAME は無い**。タイトルに戻ると次の START ではチュートリアルが出る。
+  - `Esc` の優先順位：ポーズ中なら閉じる → カード選択中／射程リング表示中ならそれを解除 → それ以外ならポーズを開く（P2 の「Esc＝選択解除」と Unity の「Esc＝ポーズ」を両立させるための折衷。Unity は常にポーズを開く）。タイトル・チュートリアル表示中・ゲームオーバー中は開かない。
+  - ポーズ中・チュートリアル中・タイトル・ゲームオーバー中はシミュレーションを止め、ゲームへのマウス・キー入力（`1`〜`6` `Space` `P` `F` など。`Esc` だけはメニューの開閉に使う）を無視する。`session.blocked` で止めるので、`PAUSE` ボタン（`session.paused`）の状態はメニューを閉じても保たれる（Unity の `savedTimeScale` 相当）。Unity は `PAUSE` ボタンで止まっている間は `Esc` が開かないが、ブラウザ版は開く。
+- **ゲームオーバー**（`GameOverUI`）：`GAME OVER`（赤・大）、`RETRY`（新規ゲーム・チュートリアルなし）、`TITLE`（次の START でチュートリアルあり）。`Reached Wave n` の 1 行は P2 から引き継いだ追加（Unity にはない）。ゲームオーバーになった時点でセーブを削除する。
+- **報酬**（`RewardUI`）：全画面の暗転 0.8、カード 320×320 を x = -600 / 0 / 600 に 3 枚（`UI_Button` スプライト、ホバーで明るくなる）。タイトルは金色、説明は薄い灰青。見出し・貢献ストリップ・ホバー共有は CO-OP 専用なので無し。カードのクリックまたは `1`〜`3` で選ぶ。カード内のフォントサイズは Unity のシーンから取れなかったので近い値（36 / 26）にした。
+- 重なり順（Unity の sortingOrder と同じ）：HUD < 報酬 < チュートリアル < ポーズ < ゲームオーバー（< タイトル）。
+
+### 8.3 セーブ／ロード（localStorage）
+
+- 保存先は 1 枠、キー `tower-defense.savegame`、中身は `serializeSave` の JSON（`savedAtUtc` は呼び出し側が `new Date().toISOString()` を渡す）。
+- **オートセーブ**：`phaseChanged(Setup)` を受けるたびに保存（新規開始直後の Wave 1 も保存する。Unity と同じ）。**削除**：`gameOver` イベントと、タイトルの START（新規開始）。手動 `SAVE` は Setup 中のみ。Defense / Reward 中は保存しない（`captureSave` が null を返す）。
+- **壊れたデータ**：`SaveStore.load` は JSON 不正・バージョン違い・必須項目欠落を「セーブなし」として扱い、例外を出さず、保存されている文字列も消さない。`parseSave` を通ってもタワーのセルが null／フィールド外・不明なタワー種別・Wave が 1 未満や小数・ライフ 0 以下などは `validateSave` で弾き、`restoreSave` の例外も `tryRestore` で捕まえる。localStorage が使えない（SecurityError・容量超過）場合も例外を外に出さず、`hasSave=false` / `save=false` を返す。
+- ロード時はタワーを全回復し直さない（6.6 の 4 と同じ。Unity との差）。ロードの直後に Setup イベントでもう一度オートセーブする（Unity と同じ）。乱数状態もセーブに含める（`rng`）ので、同じ盤面から同じ展開になる。
+- 画面を閉じる・リロードするとシミュレーションは Setup 開始時点（または手動セーブ時点）に戻る。Defense 中に閉じた場合は、直前の Wave 開始前のオートセーブから再開する。
+
+### 8.4 チュートリアル
+
+`TutorialUI` のページ文言をそのまま英語で移植（`src/tutorial.ts`）。Wave 1 の Setup（10 ページ）→ Defense（3）→ Reward（1）、Wave 2 の Setup 開始時に最終ページ（`Close`）。ページ表示中はゲームが止まり入力も無視される。`CONTINUE` と `RETRY` では出さない。Game Over で終了。コアは「Wave 番号変更」イベントを持たないので、Wave 2 の `phaseChanged(Setup)` で代用する。
+
+文言の変更は 2 か所だけ（操作がドラッグ＆ドロップではなくなったため）：
+- ページ 2：`Drag a card from the bottom bar and drop it on the map.` → `Click a card in the bottom bar (or press 1-6), then left-click the map to place it.`
+- ページ 5：`While dragging a card, the valid area is highlighted in green.` → `While a card is selected, the valid area is highlighted in green.`
+
+### 8.5 森の縁（ForestEdgeRenderer + ForestEdge.shader）
+
+`src/render/forest.ts` に、マスク生成（壁または地面なしのセル＝1、1 セル 4 テクセル、外側マージン 6 セル、3×3 ボックスブラー 2 回）とシェーダーの `frag`（`ForestNoise.png` の 3 オクターブで縁を揺らす → 葉の領域 `smoothstep(0.47,0.53)`、縁の暗化、土／苔の帯、林冠の接触影、`ForestEdge.mat` の値）を CPU で移植した。壁が変わったとき（Wave 進行・ロード）にだけ、1 セル 32px の小さなレイヤー（葉の被覆・暗化・土/苔）として計算し、地面 → 土/苔の帯 → 暗化した森テクスチャ（被覆でマスク）の順に 1 枚の地形キャンバス（1 セル 48px）へ合成する。地形はフィールド外 3 セルまで森で覆う（Unity のクアッドが画面全体を覆うのと同じ）。シェーダーそのものではなく近似：レイヤーを低解像度で計算して拡大している、ブレンドは「地面 → 帯 → 森」の順の通常合成。`tests/forest.test.ts`（マスク形状・端のクランプ・葉の被覆・ノイズ補間）。
+
+### 8.6 UI テーマ（UITheme）
+
+- スプライト（`UI_Panel` `UI_Button` `UI_Bar` と各 `Frame`）は明るい無彩色で、Unity は `Image.color` を掛ける。CSS の `border-image` は着色できないので、`theme.ts` が起動時に色を掛けた PNG（data URL）を CSS 変数 `--img-*` にして `<html>` に入れる（スプライトが読めなければ `html.sprites` が付かず、従来の単色 CSS のままになる）。
+- 9-slice の幅は `spriteBorder / PPU(200) × 基準 PPU(100)` ＝ スプライト境界の半分（パネル 22、ボタン 16×14、キャンバス単位 × `--u`）。スライス値は L,B,R,T → CSS の T,R,B,L に直して指定。金の枠線は別レイヤー（`::after`）で重ねる。
+- 色は UITheme.cs の値。ボタンは Unity では `Image.color × ColorBlock` で最終色が決まるため、通常 ButtonBg／ホバー ButtonHover／押下 ButtonPressed／無効 ButtonBg×α0.49 を最終色として直接使う。報酬カードは ButtonHover × 0.7（通常）／1（ホバー）／0.5（押下）。
+- 適用先：ボタン（Wave Start・倍速・PAUSE・MENU・各画面）、カード、パネル（チュートリアル・トースト）、上下バー（枠なしパネル）、報酬チップ。
+- HUD のカードラベル折り返し（P2 の既知問題）：カード幅を 148 にし、ラベルを `名前\n(Cost: 2)` の固定 2 行にして最小 10px で表示。1280×720 でも 1 語が途中で折れない（スクリーンショットで確認）。
+
+### 8.7 視覚フィードバック（Unity にあるものだけ移植）
+
+Unity の `Tower.cs` / `Enemy.cs` / `Bullet.cs` / `HUDManager.cs` を調べた結果：
+- **タワーの向き（回転）**：無い（スプライトは回転しない）。**被弾・撃破・弾のエフェクト**：無い（パーティクルもフラッシュもない）。
+- **Offline 通知バナー・Outpost 破壊警告**：`HUDManager` で `IsCoop` のときだけ動く（`ShowOutpostDownWarning` は非 CO-OP で即 return）。P6 で移植する。
+- シングルプレイにある唯一の演出は `Tower.ComputeSupplyTintedColor` の **Offline 猶予中の点滅**（`sin(Time.time*10)`、警告色 (1,0.25,0.2) へ最大 70% 寄せる）。`renderer.drawTower` に移植した。Offline 本体の見た目（専用スプライト）と過去 Wave のタワーの暗転は P2 から。
+
+### 8.8 検証用フック（`?autotest`、P3 で拡張）
+
+`debug.ts`。タイトルを飛ばしてゲームに入る（チュートリアルは既定で省略、`&tutorial=1` で表示）。モード：`place` / `wave&ff=秒` / `reward`（Wave 1 を最後まで進めて報酬画面）/ `gameover`（`&life=1` と併用）/ `title`（タイトルのまま）。追加パラメータ：`&pause=1` `&save=1` `&continue=1` `&click=<要素 ID>` `&life=n`。`window.__td = {session, input, flow}`。
+
+### 8.9 判断・未対応
+
+- Unity の `PauseMenuUI` は Esc のみ。ブラウザ版はマウスだけでも開けるよう `MENU` ボタンを追加した。
+- 倍速・PAUSE ボタンは Unity では `Time.timeScale` を使う。ブラウザ版は `session.paused` とモーダル用の `session.blocked` を分けている。
+- 報酬の暗転・カードの位置は Unity のシーン値、文字サイズは近似。タイトルロゴの金縁取りは CSS の `-webkit-text-stroke` による近似（Unity は TMP のアウトライン／アンダーレイ）。
+- P3・P4 のテスト 45 件：`tests/save-storage.test.ts`（9：ストレージ往復・壊れたデータ・例外を投げるストレージ・構造的に壊れたセーブの拒否）、`tests/screen-flow.test.ts`（20：タイトル → ゲーム、上書き確認、CONTINUE、セーブ往復、ポーズ、ゲームオーバー、`skipTutorial`、ブロック）、`tests/tutorial.test.ts`（8）、`tests/forest.test.ts`（8）。合計 145 件。

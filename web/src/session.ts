@@ -45,13 +45,17 @@ export class Session {
   state: GameState;
   /** index into SPEED_STEPS (GameSpeedController.speedIndex) */
   speedIndex = 0;
+  /** the PAUSE / PLAY button (GameSpeedController) */
   paused = false;
+  /** a modal screen (title, pause menu, tutorial, game over) freezes the simulation without touching `paused` (Unity: timeScale 0 + saved value) */
+  blocked = false;
   readonly playerId = 0;
   private acc = 0;
   private listeners: EventListener[] = [];
 
   constructor(seed: number = Date.now() >>> 0) {
     this.state = createGame({ seed });
+    this.flushEvents(); // nobody listens yet: drops the initial Setup event (the owner starts games via restart / setState)
   }
 
   get speed(): number {
@@ -62,12 +66,18 @@ export class Session {
     this.listeners.push(fn);
   }
 
-  /** Starts a fresh single-player game. */
+  /** Starts a fresh single-player game. Buffered events (the first Setup) are delivered right away. */
   restart(seed: number = Date.now() >>> 0): void {
-    this.state = createGame({ seed });
+    this.setState(createGame({ seed }));
+  }
+
+  /** Replaces the game (new game or a restored save), resets speed / pause and delivers the buffered events. */
+  setState(state: GameState): void {
+    this.state = state;
     this.acc = 0;
     this.paused = false;
     this.speedIndex = 0;
+    this.flushEvents();
   }
 
   cycleSpeed(): void {
@@ -93,7 +103,7 @@ export class Session {
 
   /** Advances the simulation by `realDt` seconds of wall-clock time (scaled by the game speed). */
   update(realDt: number): void {
-    const r = advanceAccumulator(this.acc, realDt, this.speed, this.paused);
+    const r = advanceAccumulator(this.acc, realDt, this.speed, this.paused || this.blocked);
     this.acc = r.acc;
     for (let i = 0; i < r.steps; i++) step(this.state, FIXED_DT);
     this.flushEvents();

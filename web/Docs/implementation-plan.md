@@ -2,7 +2,7 @@
 
 > 対象：Unity版（`Assets/Scripts`、約15,000行・40ファイル）を HTML/TypeScript に移植する
 > 計画：Opus ／ 実装：Sonnet（advisor に Opus）
-> 最終更新：2026-12-08（P2 完了：描画・入力・HUD の最小版、テスト 100 件）
+> 最終更新：2026-12-08（P3・P4 完了：タイトル／セーブ／ポーズ／報酬／チュートリアル／森の縁／UI テーマ、テスト 145 件）
 
 ## 0. 決定事項
 
@@ -116,13 +116,15 @@ web/
 - Canvas 描画（地形・タワー・敵・弾・射程・HPバー）、カメラのフィット
 - マウスで配置・売却、最小限の HUD（ライフ・コスト・Wave・開始ボタン・倍速）
 
-### P3：報酬・アビリティ・セーブ
-- 報酬フェーズと報酬カード UI（Operator Ability とロードアウト UI は Unity 同様 CO-OP 専用のため P6 に移す）
-- セーブ・ロード（localStorage）、タイトル（CONTINUE / START）、ポーズ、ゲームオーバー
+### P3：報酬・セーブ・画面　**完了（2026-12-08）**
+- 結果：`src/flow.ts`（画面遷移の状態機械）、`src/ui/saveStorage.ts`（localStorage）、`src/ui/screens.ts` `screens.css`（タイトル・報酬カード・ポーズ・ゲームオーバー・チュートリアルの DOM）を実装し、P2 の暫定 Reward / GameOver UI を置き換えた。操作・セーブの仕様・Unity との差は `spec.md` 8 章。テスト 29 件追加
+- 確認：ヘッドレス Edge を DevTools Protocol で操作し、**実際のマウスクリックとキー入力**で、START → チュートリアル → カード選択と配置 → Esc でポーズ → SAVE → SAVE & TITLE → リロード → CONTINUE の往復、上書き確認の CANCEL、報酬カードのホバー／クリック（Wave 2 へ進みオートセーブが Wave 2 になる）、ポーズ中のキー無視、ゲームオーバー（セーブ削除・RETRY・TITLE）を確認した。ブラウザを閉じて開き直しても localStorage のセーブから CONTINUE できた
+- Operator Ability とロードアウト UI は Unity 同様 CO-OP 専用のため P6 に移した（P3 には含めない）。QUIT（タイトル・ポーズ）はブラウザでは意味がないので省いた
 
-### P4：仕上げ
-- チュートリアル、森の縁の描画、UI テーマ
-- バランスの確認：Unity版と同じシードではないので、Wave ごとの到達難度を手で遊んで確かめる
+### P4：仕上げ　**完了（2026-12-08）**
+- 結果：`src/tutorial.ts`（TutorialUI の文言を英語のまま移植。操作がドラッグではなくなった 2 か所のみ変更）、`src/render/forest.ts`（ForestEdge シェーダーの CPU 移植）、`src/ui/theme.ts` `theme.css`（UITheme の 9-slice）、HUD のカードラベル折り返しの修正。テスト 16 件追加（合計 145 件）。typecheck・test・build が通る
+- 視覚フィードバック：Unity を調べた結果、タワーの向き・被弾/撃破エフェクト・弾エフェクトは存在せず、Offline 通知バナーと Outpost 破壊警告は CO-OP 専用（P6 で移植）。シングルプレイにある Offline 猶予中の点滅だけを移植した（`spec.md` 8.7）
+- 未実施：バランスの確認（Unity版と同じシードではないので、Wave ごとの到達難度を手で遊んで確かめる）。これは人が遊んで確かめる項目として残す。森の縁はシェーダーの完全再現ではなく CPU 近似。Chrome / Firefox での確認、60fps の計測、`?autotest` を使わない通しプレイ（Wave 数回分）は行っていない
 
 ### P5：公開（シングルプレイ版）
 - `wrangler.toml`（静的アセットのみ）でデプロイ

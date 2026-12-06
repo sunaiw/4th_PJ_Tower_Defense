@@ -15,15 +15,21 @@ export class InputController {
     private session: Session,
     private getCamera: () => Camera,
     private notify: (msg: string) => void,
+    /** a modal screen (title / tutorial / pause menu / game over) is up: the game ignores mouse and keys */
+    private isBlocked: () => boolean = () => false,
+    /** Esc hook, called when the game is not blocked. Return true if it consumed the key (e.g. opened the pause menu). */
+    private onEscape: () => boolean = () => false,
   ) {
     canvas.addEventListener("mousemove", (e) => this.updateHover(e));
     canvas.addEventListener("mouseleave", () => (this.hoverCell = null));
     canvas.addEventListener("mousedown", (e) => {
+      if (this.isBlocked()) return;
       this.updateHover(e);
       if (e.button === 0) this.run(resolveLeftClick(this.session.state, this.selected, this.hoverCell));
     });
     canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      if (this.isBlocked()) return;
       this.updateHover(e);
       this.run(resolveRightClick(this.session.state, this.selected, this.hoverCell));
     });
@@ -79,6 +85,14 @@ export class InputController {
 
   private onKey(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.key === "Escape") {
+      // the pause menu is owned by the app: it closes itself / opens when nothing is selected (see main.ts)
+      if (this.onEscape()) {
+        e.preventDefault();
+        return;
+      }
+    }
+    if (this.isBlocked()) return;
     const state = this.session.state;
     const k = resolveKey(e.key, state.phase);
     if (!k) return;

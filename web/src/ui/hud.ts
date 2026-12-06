@@ -33,8 +33,7 @@ export interface HudHandlers {
   onStartWave(): void;
   onCycleSpeed(): void;
   onTogglePause(): void;
-  onPickReward(index: number): void;
-  onRestart(): void;
+  onMenu(): void;
 }
 
 /** HUDManager.UpdateCardState label rules. Pure, unit-tested. */
@@ -71,11 +70,10 @@ export class Hud {
   private toastEl = el("div", undefined, "toast");
   private rewardInd = el("div", undefined, "reward-ind");
   private cards = new Map<TowerType, { root: HTMLElement; label: HTMLElement }>();
-  private overlay = el("div", "overlay");
-  private overlayKey = "";
+  private menuBtn = el("button", "btn", "menu-btn");
   private toastTimer = 0;
 
-  constructor(parent: HTMLElement, private handlers: HudHandlers) {
+  constructor(parent: HTMLElement, handlers: HudHandlers) {
     this.root = el("div", undefined, "hud");
     parent.appendChild(this.root);
 
@@ -104,12 +102,14 @@ export class Hud {
     const speedBox = el("div", undefined, "speed-box");
     this.speedBtn.addEventListener("click", () => handlers.onCycleSpeed());
     this.pauseBtn.addEventListener("click", () => handlers.onTogglePause());
-    speedBox.append(this.speedBtn, this.pauseBtn);
+    this.menuBtn.textContent = "MENU";
+    this.menuBtn.title = "Menu (Esc)";
+    this.menuBtn.addEventListener("click", () => handlers.onMenu());
+    speedBox.append(this.speedBtn, this.pauseBtn, this.menuBtn);
     bottom.append(grow2, speedBox);
 
     this.toastEl.hidden = true;
-    this.overlay.hidden = true;
-    this.root.append(top, this.startBtn, this.toastEl, this.rewardInd, bottom, this.overlay);
+    this.root.append(top, this.startBtn, this.toastEl, this.rewardInd, bottom);
     this.speedBtn.title = "Game speed (F)";
     this.pauseBtn.title = "Pause (P)";
     this.setLayout(window.innerWidth, window.innerHeight);
@@ -147,7 +147,7 @@ export class Hud {
     this.startBtn.hidden = phase !== GamePhase.Setup;
 
     for (const [type, c] of this.cards) {
-      this.setText(c.label, cardLabel(state, type));
+      this.setText(c.label, cardLabel(state, type).replace(" (", "\n("));
       c.root.classList.toggle("locked", !isCardAvailable(state, type));
       c.root.classList.toggle("selected", selected === type);
     }
@@ -173,45 +173,10 @@ export class Hud {
         }),
       );
     }
-
-    this.updateOverlay(state);
   }
 
-  /** Temporary Reward-phase list (P3 replaces it with the real reward UI) and the Game Over panel. */
-  private updateOverlay(state: GameState): void {
-    let key = "";
-    if (state.phase === GamePhase.Reward && state.rewardOffer) key = `reward:${state.rewardOffer.wave}:${state.rewardOffer.offers.length}`;
-    else if (state.phase === GamePhase.GameOver) key = `over:${state.wave}`;
-    if (key === this.overlayKey) return;
-    this.overlayKey = key;
-    this.overlay.replaceChildren();
-    this.overlay.hidden = key === "";
-    if (state.phase === GamePhase.Reward && state.rewardOffer) {
-      const h = el("h1");
-      h.textContent = "Choose a Reward";
-      const row = el("div", "row");
-      state.rewardOffer.offers.forEach((o, i) => {
-        const b = el("button", "reward-card");
-        const t = el("span", "t");
-        t.textContent = o.title;
-        const d = el("span", "d");
-        d.textContent = o.description;
-        const k = el("span", "k");
-        k.textContent = `[${i + 1}]`;
-        b.append(t, d, k);
-        b.addEventListener("click", () => this.handlers.onPickReward(i));
-        row.appendChild(b);
-      });
-      this.overlay.append(h, row);
-    } else if (state.phase === GamePhase.GameOver) {
-      const h = el("h1");
-      h.textContent = "GAME OVER";
-      const s = el("h2");
-      s.textContent = `Reached Wave ${state.wave}`;
-      const b = el("button", "btn");
-      b.textContent = "Restart";
-      b.addEventListener("click", () => this.handlers.onRestart());
-      this.overlay.append(h, s, b);
-    }
+  /** The whole HUD is hidden on the title screen. */
+  setVisible(v: boolean): void {
+    this.root.hidden = !v;
   }
 }

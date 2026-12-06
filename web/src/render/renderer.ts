@@ -21,16 +21,20 @@ import {
   type TowerState,
 } from "../core";
 import { BOSS_VISUAL_SCALE, ENEMY_SPRITES } from "./sprites";
+import { buildMask, computeForestLayers, type NoiseTexture } from "./forest";
 import { fitCamera, worldToScreen, type Camera } from "./camera";
 import type { PlacementPreview } from "../input/preview";
 
 const ART = "art/";
-const TERRAIN_PX = 64; // px per cell in the cached terrain layer
+const TERRAIN_PX = 48; // px per cell in the cached terrain layer
+const FOREST_FX_PPC = 32; // px per cell of the forest-edge shader layers (smooth gradients, upscaled with filtering)
+const VIEW_MARGIN = 3; // cells of forest drawn around the ground tiles (the Unity quad covers the whole screen)
 const TERRAIN_DIVISIONS = 16; // RegionTile divisions (Ground/Forest.png are 16x16 sub-tiles)
 
 const IMAGE_PATHS: string[] = [
   "Terrain/Ground.png",
   "Terrain/Forest.png",
+  "Terrain/ForestNoise.png",
   "Structures/Core_Round.png",
   "Structures/EnemySpawner_Round.png",
   "Bullets/Bullet.png",
@@ -179,70 +183,93 @@ export class Renderer {
   }
 
   // ---------------------------------------------------------------- terrain
-  /** Terrain layer: ground + forest (RegionTile: 16x16 sub-tiles chosen by cell mod 16) with a simple dark forest edge. */
+  private noiseTex: NoiseTexture | null | undefined;
+
+  /** ForestNoise.png R channel (read once). null when the image is missing. */
+  private noise(): NoiseTexture | null {
+    if (this.noiseTex !== undefined) return this.noiseTex;
+    const img = this.img("Terrain/ForestNoise.png");
+    if (!img) return (this.noiseTex = null);
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    const data = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < data.length; i++) data[i] = px[i * 4];
+    return (this.noiseTex = { w: c.width, h: c.height, data });
+  }
+
+  /** Terrain layer: ground, then the ForestEdge look (earth/moss verge + contact shadow, then the rim-darkened forest texture). */
   private ensureTerrain(state: GameState): HTMLCanvasElement {
     let sig = 0;
     for (let i = 0; i < state.map.walls.length; i++) sig += state.map.walls[i] * (i + 1);
     if (this.terrain && sig === this.terrainSig) return this.terrain;
     this.terrainSig = sig;
 
-    const cols = GROUND_TILE_MAX.x - GROUND_TILE_MIN.x + 1;
-    const rows = GROUND_TILE_MAX.y - GROUND_TILE_MIN.y + 1;
+    const minX = GROUND_TILE_MIN.x - VIEW_MARGIN;
+    const minY = GROUND_TILE_MIN.y - VIEW_MARGIN;
+    const maxX = GROUND_TILE_MAX.x + VIEW_MARGIN;
+    const maxY = GROUND_TILE_MAX.y + VIEW_MARGIN;
+    const cols = maxX - minX + 1;
+    const rows = maxY - minY + 1;
     const c = this.terrain ?? document.createElement("canvas");
     c.width = cols * TERRAIN_PX;
     c.height = rows * TERRAIN_PX;
     const g = c.getContext("2d")!;
     g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, c.width, c.height);
     const ground = this.img("Terrain/Ground.png");
     const forest = this.img("Terrain/Forest.png");
-    const isForest = (x: number, y: number): boolean => (isInsideField(x, y) ? state.map.walls[cellIndex(x, y)] === 1 : true);
-    const sub = (tex: HTMLImageElement | null, x: number, y: number): void => {
+    const inGround = (x: number, y: number): boolean => x >= GROUND_TILE_MIN.x && x <= GROUND_TILE_MAX.x && y >= GROUND_TILE_MIN.y && y <= GROUND_TILE_MAX.y;
+    // wall tile or no ground tile (ForestEdgeRenderer.RebuildMask); cells outside the logical field are sealed forest
+    const isForest = (x: number, y: number): boolean => !inGround(x, y) || !isInsideField(x, y) || state.map.walls[cellIndex(x, y)] === 1;
+    const sub = (dst: CanvasRenderingContext2D, tex: HTMLImageElement | null, x: number, y: number): void => {
       if (!tex) return;
       const cell = tex.naturalWidth / TERRAIN_DIVISIONS;
       const sx = (((x % TERRAIN_DIVISIONS) + TERRAIN_DIVISIONS) % TERRAIN_DIVISIONS) * cell;
       const cy = ((y % TERRAIN_DIVISIONS) + TERRAIN_DIVISIONS) % TERRAIN_DIVISIONS;
       const sy = (TERRAIN_DIVISIONS - 1 - cy) * cell; // texture y runs bottom-up in Unity
-      const dx = (x - GROUND_TILE_MIN.x) * TERRAIN_PX;
-      const dy = (GROUND_TILE_MAX.y - y) * TERRAIN_PX;
-      g.drawImage(tex, sx, sy, cell, cell, dx, dy, TERRAIN_PX, TERRAIN_PX);
+      dst.drawImage(tex, sx, sy, cell, cell, (x - minX) * TERRAIN_PX, (maxY - y) * TERRAIN_PX, TERRAIN_PX, TERRAIN_PX);
     };
     for (let y = GROUND_TILE_MIN.y; y <= GROUND_TILE_MAX.y; y++) {
-      for (let x = GROUND_TILE_MIN.x; x <= GROUND_TILE_MAX.x; x++) {
-        const f = isForest(x, y);
-        sub(f ? forest : ground, x, y);
-      }
+      for (let x = GROUND_TILE_MIN.x; x <= GROUND_TILE_MAX.x; x++) sub(g, ground, x, y);
     }
-    // simple forest edge (full ForestEdgeRenderer look = P4): shade ground cells next to forest
-    const e = TERRAIN_PX * 0.28;
-    const dirs: [number, number][] = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ];
-    for (let y = GROUND_TILE_MIN.y; y <= GROUND_TILE_MAX.y; y++) {
-      for (let x = GROUND_TILE_MIN.x; x <= GROUND_TILE_MAX.x; x++) {
-        if (isForest(x, y)) continue;
-        const dx = (x - GROUND_TILE_MIN.x) * TERRAIN_PX;
-        const dy = (GROUND_TILE_MAX.y - y) * TERRAIN_PX;
-        for (const [ox, oy] of dirs) {
-          if (!isForest(x + ox, y + oy)) continue;
-          const gx = ox > 0 ? dx + TERRAIN_PX : ox < 0 ? dx : dx;
-          const gy = oy > 0 ? dy : oy < 0 ? dy + TERRAIN_PX : dy; // oy>0 = world up = canvas top
-          const grad = g.createLinearGradient(
-            ox !== 0 ? gx : 0,
-            oy !== 0 ? gy : 0,
-            ox !== 0 ? gx - ox * e : 0,
-            oy !== 0 ? gy + oy * e : 0,
-          );
-          grad.addColorStop(0, "rgba(0,0,0,0.38)");
-          grad.addColorStop(1, "rgba(0,0,0,0)");
-          g.fillStyle = grad;
-          if (ox !== 0) g.fillRect(ox > 0 ? dx + TERRAIN_PX - e : dx, dy, e, TERRAIN_PX);
-          else g.fillRect(dx, oy > 0 ? dy : dy + TERRAIN_PX - e, TERRAIN_PX, e);
-        }
-      }
+
+    const noise = this.noise();
+    if (!noise || !forest) {
+      // no noise texture: plain forest cells (still better than nothing)
+      for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) if (isForest(x, y)) sub(g, forest, x, y);
+      this.terrain = c;
+      return c;
     }
+
+    const mask = buildMask(GROUND_TILE_MIN, GROUND_TILE_MAX, isForest);
+    const layers = computeForestLayers(mask, noise, { minX, minY, cols, rows, ppc: FOREST_FX_PPC });
+    const toCanvas = (data: Uint8ClampedArray): HTMLCanvasElement => {
+      const t = document.createElement("canvas");
+      t.width = layers.width;
+      t.height = layers.height;
+      t.getContext("2d")!.putImageData(new ImageData(data as Uint8ClampedArray<ArrayBuffer>, layers.width, layers.height), 0, 0);
+      return t;
+    };
+    g.imageSmoothingEnabled = true;
+    g.drawImage(toCanvas(layers.base), 0, 0, c.width, c.height); // verge + contact shadow over the ground
+
+    // foliage: forest texture, darkened towards the rim, shown through the foliage coverage
+    const f = document.createElement("canvas");
+    f.width = c.width;
+    f.height = c.height;
+    const fg = f.getContext("2d")!;
+    fg.imageSmoothingEnabled = false;
+    for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) sub(fg, forest, x, y);
+    fg.imageSmoothingEnabled = true;
+    fg.globalCompositeOperation = "source-atop";
+    fg.drawImage(toCanvas(layers.rim), 0, 0, c.width, c.height);
+    fg.globalCompositeOperation = "destination-in";
+    fg.drawImage(toCanvas(layers.foliage), 0, 0, c.width, c.height);
+    g.drawImage(f, 0, 0);
     this.terrain = c;
     return c;
   }
@@ -258,13 +285,13 @@ export class Renderer {
 
     // terrain
     const terrain = this.ensureTerrain(state);
-    const tl = worldToScreen(cam, GROUND_TILE_MIN.x, GROUND_TILE_MAX.y + 1);
+    const tl = worldToScreen(cam, GROUND_TILE_MIN.x - VIEW_MARGIN, GROUND_TILE_MAX.y + 1 + VIEW_MARGIN);
     ctx.drawImage(
       terrain,
       tl.x,
       tl.y,
-      (GROUND_TILE_MAX.x - GROUND_TILE_MIN.x + 1) * cam.scale,
-      (GROUND_TILE_MAX.y - GROUND_TILE_MIN.y + 1) * cam.scale,
+      (GROUND_TILE_MAX.x - GROUND_TILE_MIN.x + 1 + VIEW_MARGIN * 2) * cam.scale,
+      (GROUND_TILE_MAX.y - GROUND_TILE_MIN.y + 1 + VIEW_MARGIN * 2) * cam.scale,
     );
 
     // supply zone overlay while a (non-Outpost) card is selected: ring around every relay-capable tower
@@ -362,8 +389,16 @@ export class Renderer {
     const offline = t.requiresSupply && t.isOffline && st.offlineSprite !== null;
     const path = offline ? st.offlineSprite! : st.sprite;
     // Tower.ComputePhaseBaseColor: towers from earlier waves are dim and 75% opaque during Setup
-    if (setup && t.placedWave !== state.wave) {
-      this.sprite(this.tinted(path, [128, 128, 128]), t.pos.x, t.pos.y, 1, 0.75);
+    const dim = setup && t.placedWave !== state.wave;
+    const base = dim ? 0.5 : 1;
+    const alpha = dim ? 0.75 : 1;
+    // Tower.ComputeSupplyTintedColor: during the offline grace period the sprite blinks towards red (sin(t*10), x0.7)
+    if (t.type !== TowerType.Barricade && t.requiresSupply && !t.isOffline && t.offlineGraceTimer >= 0) {
+      const blink = Math.round(((Math.sin((performance.now() / 1000) * 10) + 1) / 2) * 0.7 * 8) / 8; // 8 levels keep the tint cache small
+      const lerp = (a: number, b: number): number => Math.round((a + (b - a) * blink) * 255);
+      this.sprite(this.tinted(path, [lerp(base, 1), lerp(base, 0.25), lerp(base, 0.2)]), t.pos.x, t.pos.y, 1, alpha);
+    } else if (dim) {
+      this.sprite(this.tinted(path, [128, 128, 128]), t.pos.x, t.pos.y, 1, alpha);
     } else {
       this.sprite(this.img(path), t.pos.x, t.pos.y, 1);
     }

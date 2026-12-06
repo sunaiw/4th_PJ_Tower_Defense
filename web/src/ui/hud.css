@@ -26,6 +26,7 @@
 }
 
 #hud {
+  z-index: 0;
   position: fixed;
   inset: 0;
   pointer-events: none;
@@ -89,7 +90,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  width: calc(140px * var(--u));
+  width: calc(148px * var(--u));
   height: calc(44px * var(--u));
   box-sizing: border-box;
   background: var(--button-bg);
@@ -102,8 +103,16 @@
   transition: background 0.1s;
 }
 .card:hover { background: var(--button-hover); }
-.card img { width: calc(38px * var(--u)); height: calc(38px * var(--u)); image-rendering: pixelated; flex: none; }
-.card .label { flex: 1; text-align: center; line-height: 1.15; }
+.card img { width: calc(36px * var(--u)); height: calc(36px * var(--u)); image-rendering: pixelated; flex: none; }
+.card .label {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.12;
+  white-space: pre-line; /* "Name
+(Cost: 2)": two fixed lines so the label never wraps mid-phrase */
+  font-size: max(10px, calc(14px * var(--u)));
+}
 .card .key {
   position: absolute; top: 0; left: calc(2px * var(--u));
   font-size: calc(10px * var(--u)); color: var(--gold-dim);
@@ -113,7 +122,7 @@
 .card.locked:hover { background: var(--button-disabled); }
 
 #speed-box { display: flex; gap: calc(10px * var(--u)); }
-#speed-box .btn { width: calc(90px * var(--u)); height: calc(44px * var(--u)); font-size: calc(18px * var(--u)); }
+#speed-box .btn { width: calc(90px * var(--u)); min-width: 50px; height: calc(44px * var(--u)); font-size: calc(18px * var(--u)); }
 
 #reward-ind {
   position: absolute;
@@ -153,38 +162,3 @@
   box-sizing: border-box;
   pointer-events: none;
 }
-
-.overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: calc(20px * var(--u));
-}
-.overlay h1 { margin: 0; font-size: calc(48px * var(--u)); color: var(--gold); text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.8); }
-.overlay h2 { margin: 0; font-size: calc(26px * var(--u)); }
-.overlay .row { display: flex; gap: calc(20px * var(--u)); }
-.reward-card {
-  width: calc(260px * var(--u));
-  min-height: calc(150px * var(--u));
-  padding: calc(14px * var(--u));
-  box-sizing: border-box;
-  background: var(--panel-bg);
-  border: 2px solid var(--frame);
-  border-radius: calc(8px * var(--u));
-  color: #fff;
-  font: inherit;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: calc(10px * var(--u));
-  text-align: center;
-}
-.reward-card:hover { background: var(--button-hover); }
-.reward-card .t { font-size: calc(22px * var(--u)); color: var(--gold); }
-.reward-card .d { font-size: calc(15px * var(--u)); font-weight: normal; white-space: pre-line; }
-.reward-card .k { font-size: calc(12px * var(--u)); color: var(--gold-dim); margin-top: auto; }
-.overlay .btn { width: calc(220px * var(--u)); height: calc(54px * var(--u)); font-size: calc(22px * var(--u)); }

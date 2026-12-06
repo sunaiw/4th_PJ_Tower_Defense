@@ -1,0 +1,103 @@
+/* UITheme.cs 9-slice sprites. Only active when theme.ts managed to build the tinted images (html.sprites); otherwise the
+   flat-colour fallbacks in hud.css / screens.css stay. Unity draws a sliced Image with border = spriteBorder / PPU(200) *
+   reference PPU(100), i.e. half the sprite border: panel 22, button 16 x 14, bar 7.5 (canvas units, times --u).
+   spriteBorder is L,B,R,T; CSS slice is T,R,B,L. */
+html.sprites .ui-panel,
+html.sprites .ui-btn,
+html.sprites .card,
+html.sprites .btn,
+html.sprites .reward-card,
+html.sprites #toast,
+html.sprites .chip {
+  position: relative;
+  isolation: isolate;
+  background: none !important;
+  border-color: transparent !important;
+  border-width: 0 !important;
+  border-radius: 0 !important;
+}
+html.sprites .ui-btn,
+html.sprites .btn,
+html.sprites .card,
+html.sprites .reward-card {
+  --bw-x: calc(16px * var(--u));
+  --bw-y: calc(14px * var(--u));
+}
+html.sprites .ui-panel,
+html.sprites #toast {
+  --bw-x: calc(22px * var(--u));
+  --bw-y: calc(22px * var(--u));
+}
+/* reward chips: ApplyPanel on a 160 x 34 rect, so UGUI shrinks the 22-unit borders to fit the height */
+html.sprites .chip { --bw-x: calc(17px * var(--u)); --bw-y: calc(17px * var(--u)); }
+
+/* body layer */
+html.sprites .ui-panel::before,
+html.sprites .ui-btn::before,
+html.sprites .card::before,
+html.sprites .btn::before,
+html.sprites .reward-card::before,
+html.sprites #toast::before,
+html.sprites .chip::before,
+html.sprites .ui-panel::after,
+html.sprites .ui-btn::after,
+html.sprites .card::after,
+html.sprites .btn::after,
+html.sprites .reward-card::after,
+html.sprites #toast::after,
+html.sprites .chip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border-style: solid;
+  border-width: var(--bw-y) var(--bw-x);
+  pointer-events: none;
+}
+html.sprites .ui-panel::before,
+html.sprites #toast::before { z-index: -1; border-image: var(--img-panel-deep) 44 fill / var(--bw-y) var(--bw-x) stretch; }
+html.sprites .ui-panel.soft::before { border-image: var(--img-panel) 44 fill / var(--bw-y) var(--bw-x) stretch; }
+html.sprites .ui-panel::after,
+html.sprites #toast::after { z-index: -1; border-image: var(--img-panel-frame) 44 / var(--bw-y) var(--bw-x) stretch; }
+
+html.sprites .ui-btn::before,
+html.sprites .btn::before,
+html.sprites .card::before { z-index: -2; border-image: var(--img-button) 28 32 28 32 fill / var(--bw-y) var(--bw-x) stretch; }
+html.sprites .ui-btn::after,
+html.sprites .btn::after,
+html.sprites .card::after { z-index: -1; border-image: var(--img-button-frame) 28 32 28 32 / var(--bw-y) var(--bw-x) stretch; }
+html.sprites .card::after { border-image-source: var(--img-button-frame-dim); }
+
+html.sprites .ui-btn:hover:not(:disabled)::before,
+html.sprites .btn:hover:not(:disabled)::before,
+html.sprites .card:hover::before { border-image-source: var(--img-button-hover); }
+html.sprites .ui-btn:active:not(:disabled)::before,
+html.sprites .btn:active:not(:disabled)::before { border-image-source: var(--img-button-pressed); }
+html.sprites .ui-btn:disabled::before,
+html.sprites .btn:disabled::before { border-image-source: var(--img-button-disabled); }
+html.sprites .btn.active::before { filter: sepia(1) saturate(2) brightness(1.2); }
+html.sprites .card.selected::after { border-image-source: var(--img-button-frame); filter: drop-shadow(0 0 calc(5px * var(--u)) #ffd673); }
+html.sprites .card.locked::before { border-image-source: var(--img-button-disabled); }
+
+/* reward card: body = button sprite at Image.color ButtonHover x state multiplier (normal 0.7 / hover 1 / pressed 0.5) */
+html.sprites .reward-card::before { z-index: -2; border-image: var(--img-button-hover) 28 32 28 32 fill / var(--bw-y) var(--bw-x) stretch; filter: brightness(0.7); }
+html.sprites .reward-card::after { z-index: -1; border-image: var(--img-button-frame) 28 32 28 32 / var(--bw-y) var(--bw-x) stretch; }
+html.sprites .reward-card:hover::before { filter: none; }
+html.sprites .reward-card:active::before { filter: brightness(0.5); }
+
+html.sprites .chip::before { z-index: -2; border-image: var(--img-panel) 44 fill / var(--bw-y) var(--bw-x) stretch; }
+html.sprites .chip::after { z-index: -1; border-image: var(--img-panel-frame) 44 / var(--bw-y) var(--bw-x) stretch; }
+
+/* top / bottom bars: ApplyPanel(frame: false) */
+html.sprites .bar { isolation: isolate; background: none; border: 0 !important; }
+html.sprites .bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-sizing: border-box;
+  border: solid transparent;
+  border-width: calc(22px * var(--u));
+  border-image: var(--img-panel) 44 fill / calc(22px * var(--u)) stretch;
+  pointer-events: none;
+}
