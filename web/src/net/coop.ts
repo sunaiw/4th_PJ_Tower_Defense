@@ -9,6 +9,14 @@ import { RoomConnection, createRoomCode, type ConnectionHandlers, type SocketLik
 import { CoopHost } from "./host";
 import { CLOSE } from "../shared/protocol";
 
+/** English text per server error code (the worker's own message is only a fallback). */
+const ROOM_ERROR_TEXT: Readonly<Record<string, string>> = {
+  bad_code: "Bad room code",
+  not_found: "Room not found",
+  room_full: "Room is full",
+  too_large: "Message too large",
+};
+
 export type CoopPhase = "off" | "connecting" | "lobby" | "playing" | "ended";
 
 /** Default loadouts (OperatorAbilityManager player1Loadout / player2Loadout). */
@@ -148,7 +156,7 @@ export class CoopManager {
       else if (this.phase === "playing") return this.end("Your partner disconnected. The match is over.");
       else this.peerReady = false;
     } else if (m.t === "error") {
-      return this.fail(m.message);
+      return this.fail(ROOM_ERROR_TEXT[m.code] ?? m.message); // the client words it from the code (translated by tm() when shown)
     }
     this.changed();
   }

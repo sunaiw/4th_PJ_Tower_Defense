@@ -4,7 +4,9 @@
 //   - sell: right click on a tower (Setup phase only)
 //   - range: hover shows a tower's range, left click on a tower in Setup toggles it
 import {
+  CORE_GRID_POS,
   GamePhase,
+  TowerType,
   TOWER_DEFINITIONS,
   canPlaceMoreInCurrentSetup,
   getDefinition,
@@ -13,7 +15,6 @@ import {
   type Command,
   type GameState,
   type TowerState,
-  type TowerType,
 } from "../core";
 
 export type InputAction =
@@ -99,4 +100,63 @@ export function isCardAvailable(state: GameState, type: TowerType): boolean {
   const def = getDefinition(type);
   if (!def) return false;
   return state.wave >= def.unlockWave && isPlacementAllowedInCurrentPhase(state, type) && canPlaceMoreInCurrentSetup(state, type);
+}
+
+// ---------------------------------------------------------------- touch selection (P8)
+
+/** What a tap landed on: a tower, the core, or nothing. */
+export type TouchPick = { kind: "tower"; towerId: number } | { kind: "core" } | null;
+
+/** The Core occupies the 2x2 cells CORE_GRID_POS .. +1 (world rect [x, x+2) x [y, y+2)). */
+export function isCoreCell(c: Cell): boolean {
+  return c.x >= CORE_GRID_POS.x && c.x <= CORE_GRID_POS.x + 1 && c.y >= CORE_GRID_POS.y && c.y <= CORE_GRID_POS.y + 1;
+}
+
+/**
+ * Picks what is under a finger. The cell under the finger wins; otherwise the nearest tower (or the Core) within
+ * `radius` world units, because a fingertip is much bigger than a 17 px cell.
+ */
+export function pickAt(state: GameState, world: { x: number; y: number }, radius: number): TouchPick {
+  const cell = { x: Math.floor(world.x), y: Math.floor(world.y) };
+  const exact = findTowerAtCell(state, cell);
+  if (exact) return { kind: "tower", towerId: exact.id };
+  if (isCoreCell(cell)) return { kind: "core" };
+  let best: TowerState | null = null;
+  let bestD = radius;
+  for (const t of state.towers) {
+    if (t.dead) continue;
+    const d = Math.hypot(t.pos.x - world.x, t.pos.y - world.y);
+    if (d <= bestD) {
+      best = t;
+      bestD = d;
+    }
+  }
+  if (best) return { kind: "tower", towerId: best.id };
+  const cx = CORE_GRID_POS.x + 1;
+  const cy = CORE_GRID_POS.y + 1;
+  const dx = Math.max(Math.abs(world.x - cx) - 1, 0);
+  const dy = Math.max(Math.abs(world.y - cy) - 1, 0);
+  return Math.hypot(dx, dy) <= radius ? { kind: "core" } : null;
+}
+
+/** The touch "selection" (tower or Core): the same state the PC range toggle / hover shows. */
+export type TouchSelection = { kind: "tower"; towerId: number } | { kind: "core" } | null;
+
+/** Tapping the selected tower again clears it; tapping empty ground clears; the Core toggles too. */
+export function resolveTap(current: TouchSelection, pick: TouchPick): TouchSelection {
+  if (!pick) return null;
+  if (current && current.kind === pick.kind && (pick.kind === "core" || (current.kind === "tower" && current.towerId === pick.towerId))) return null;
+  return pick;
+}
+
+/**
+ * The SELL button: only for a tower the core would actually sell (mirrors trySellTower: Setup phase, own tower in CO-OP,
+ * built this wave or an Outpost). Returns the refund (= build cost), or null.
+ */
+export function sellOffer(state: GameState, towerId: number, playerId: number): { refund: number } | null {
+  const t = state.towers.find((x) => x.id === towerId && !x.dead);
+  if (!t || state.phase !== GamePhase.Setup) return null;
+  if (state.isCoop && t.ownerId !== playerId) return null;
+  if (!(t.type === TowerType.Barricade || t.placedWave === state.wave)) return null;
+  return { refund: t.buildCost };
 }

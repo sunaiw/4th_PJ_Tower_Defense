@@ -22,7 +22,8 @@ import {
 } from "../core";
 import { BOSS_VISUAL_SCALE, ENEMY_SPRITES } from "./sprites";
 import { buildMask, computeForestLayers, type NoiseTexture } from "./forest";
-import { fitCamera, worldToScreen, type Camera } from "./camera";
+import { fitCamera, pinchCamera, worldToScreen, type Camera } from "./camera";
+import { computeLayout, type Layout } from "../ui/layout";
 import type { PlacementPreview } from "../input/preview";
 
 const ART = "art/";
@@ -55,6 +56,8 @@ export interface RenderView {
   /** CO-OP: local player id (supply overlay / affordability), partner cursor in world units, wall clock for blinking */
   playerId?: number;
   partnerCursor?: { x: number; y: number } | null;
+  /** touch: the tapped tower / Core cell gets a gold outline (the Core outlines all 4 cells) */
+  markCell?: { x: number; y: number } | null;
   nowMs?: number;
 }
 
@@ -81,7 +84,7 @@ export class Renderer {
   private tintCache = new Map<string, HTMLCanvasElement>();
   private terrain: HTMLCanvasElement | null = null;
   private terrainSig = -1;
-  cam: Camera = { scale: 1, cx: 0, cy: 0, width: 1, height: 1 };
+  cam: Camera = fitCamera(1, 1);
   private dpr = 1;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -104,14 +107,20 @@ export class Renderer {
   }
 
   /** Re-fits the camera to the canvas element's CSS size and sets the backing store for devicePixelRatio. */
-  resize(): void {
+  resize(layout?: Layout): void {
     const rect = this.canvas.getBoundingClientRect();
     this.dpr = window.devicePixelRatio || 1;
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
     this.canvas.width = Math.round(w * this.dpr);
     this.canvas.height = Math.round(h * this.dpr);
-    this.cam = fitCamera(w, h);
+    // P8: the fit uses the same Layout as the DOM HUD (UI scale + safe-area insets); a resize / rotation resets zoom and pan to the fit
+    this.cam = fitCamera(w, h, undefined, undefined, layout && layout.width === w && layout.height === h ? layout : computeLayout(w, h));
+  }
+
+  /** Two-finger pinch / pan from the touch input (zoom limited to the fit .. MAX_ZOOM, clamped to the field). */
+  pinch(prev: { x: number; y: number }, center: { x: number; y: number }, zoomFactor: number): void {
+    this.cam = pinchCamera(this.cam, prev, center, zoomFactor);
   }
 
   // ---------------------------------------------------------------- helpers
@@ -183,7 +192,7 @@ export class Renderer {
   private text(str: string, wx: number, wy: number, sizeCells: number, color: string): void {
     const p = worldToScreen(this.cam, wx, wy);
     const ctx = this.ctx;
-    ctx.font = `bold ${Math.max(9, sizeCells * this.cam.scale)}px sans-serif`;
+    ctx.font = `bold ${Math.max(9, sizeCells * this.cam.scale)}px Arial, "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP", sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineWidth = 3;
@@ -395,6 +404,16 @@ export class Renderer {
     }
 
     if (state.isCoop && view.partnerCursor) this.drawCursor(view.partnerCursor.x, view.partnerCursor.y, OWNER_CSS[me === 1 ? 0 : 1]);
+
+    if (view.markCell) {
+      const mc = view.markCell;
+      const onCore = mc.x >= CORE_GRID_POS.x && mc.x <= CORE_GRID_POS.x + 1 && mc.y >= CORE_GRID_POS.y && mc.y <= CORE_GRID_POS.y + 1;
+      const o = onCore ? worldToScreen(cam, CORE_GRID_POS.x, CORE_GRID_POS.y + 2) : worldToScreen(cam, mc.x, mc.y + 1);
+      const side = (onCore ? 2 : 1) * cam.scale;
+      ctx.strokeStyle = "#ffd673";
+      ctx.lineWidth = Math.max(2, 0.06 * cam.scale);
+      ctx.strokeRect(o.x, o.y, side, side);
+    }
 
     // core HP text on hover (CoreHPDisplay)
     const hc = view.hoverCell;

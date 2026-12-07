@@ -2,11 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#111111" />
     <title>Tower Defense</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #111; }
-      canvas { display: block; width: 100%; height: 100%; }
+      html, body { margin: 0; height: 100%; background: #111; overflow: hidden; overscroll-behavior: none; }
+      body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+      /* fingers never scroll / zoom the page: the game reads the touches itself (input/controller.ts) */
+      canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+      button { touch-action: manipulation; }
+      input { -webkit-user-select: text; user-select: text; }
     </style>
   </head>
   <body>

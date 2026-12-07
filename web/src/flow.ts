@@ -56,6 +56,8 @@ export class Flow {
   pauseOpen = false;
   /** CO-OP match in progress: no saves, no tutorial, the pause menu does not freeze the (shared) simulation */
   coop = false;
+  /** P8: a phone is held in portrait: the "Rotate your device" notice is up. Single player freezes the simulation; CO-OP cannot (shared). */
+  portrait = false;
   /** TutorialUI.SkipTutorial: set before entering a game, consumed by Tutorial.begin */
   skipTutorial = false;
   readonly tutorial = new Tutorial();
@@ -84,12 +86,12 @@ export class Flow {
 
   /** The simulation and the game input are frozen. */
   get blocking(): boolean {
-    return this.screen !== "game" || this.pauseOpen || this.tutorial.active;
+    return this.screen !== "game" || this.pauseOpen || this.tutorial.active || this.portrait;
   }
 
   /** The simulation is frozen (CO-OP: the pause menu only blocks the local input; the partner keeps playing). */
   private get simBlocked(): boolean {
-    return this.screen !== "game" || (this.pauseOpen && !this.coop) || this.tutorial.active;
+    return this.screen !== "game" || (this.pauseOpen && !this.coop) || this.tutorial.active || (this.portrait && !this.coop);
   }
 
   get isGameOver(): boolean {
@@ -224,6 +226,25 @@ export class Flow {
   debugStart(skipTutorial: boolean): void {
     this.skipTutorial = skipTutorial;
     this.enterGame(null);
+  }
+
+  // ------------------------------------------------------------ phone (P8)
+  /** Portrait on a phone (main.ts, from the window size): blocks input; single player also stops the simulation. */
+  setPortrait(v: boolean): void {
+    if (this.portrait === v) return;
+    this.portrait = v;
+    this.syncBlocked();
+  }
+
+  /**
+   * The page went to the background (visibilitychange: hidden). Single player: pause (the PAUSE button state, so the player
+   * sees PLAY when coming back) and, in Setup, save (the autosave only happens at the start of a Setup phase).
+   * CO-OP: nothing (the shared match cannot pause; a dropped socket ends it, see spec.md).
+   */
+  onPageHidden(): void {
+    if (this.screen !== "game" || this.coop || this.isGameOver) return;
+    if (this.canSave()) this.store.save(captureSave(this.session.state, this.now()));
+    this.session.paused = true;
   }
 
   // ------------------------------------------------------------ pause menu

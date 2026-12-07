@@ -1,16 +1,15 @@
 /* CO-OP lobby (sizes are Unity canvas units times --u like screens.css) */
 .lobby-root {
-  --u: 1;
   position: fixed;
   inset: 0;
   z-index: 11;
   pointer-events: none;
-  font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif;
+  font-family: "Segoe UI", "Liberation Sans", Arial, "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP", sans-serif;
   font-weight: bold;
   color: #fff;
 }
 .lobby-root [hidden] { display: none !important; }
-.lobby { position: absolute; inset: 0; pointer-events: auto; background: #0a0d17; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(22px * var(--u)); }
+.lobby { position: absolute; inset: 0; pointer-events: auto; background: #0a0d17; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; --u: var(--u-lobby); gap: calc(22px * var(--u)); }
 .lobby .title { font-size: calc(84px * var(--u)); color: rgb(255, 242, 199); -webkit-text-stroke: calc(3px * var(--u)) rgb(222, 160, 40); paint-order: stroke fill; letter-spacing: calc(6px * var(--u)); }
 .lobby .entry, .lobby .room { display: flex; flex-direction: column; align-items: center; gap: calc(18px * var(--u)); }
 .lobby .or { color: #c79e4d; font-weight: normal; font-size: calc(22px * var(--u)); }
@@ -51,16 +50,27 @@
 .coop-ended .msg { font-size: calc(32px * var(--u)); }
 .coop-ended .ui-btn { font: inherit; font-size: calc(30px * var(--u)); color: #fff; background: rgb(51, 69, 97); border: 2px solid rgba(255, 219, 133, 0.9); border-radius: calc(6px * var(--u)); width: calc(280px * var(--u)); height: calc(76px * var(--u)); cursor: pointer; }
 
-/* CO-OP HUD */
-.coop-hud { --u: 1; position: fixed; inset: 0; z-index: 1; pointer-events: none; font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; font-weight: bold; color: #fff; }
+/* CO-OP HUD (--u / --top-total / --bot-total come from :root, see layoutDom.ts) */
+.coop-hud { position: fixed; inset: 0; z-index: 1; pointer-events: none; font-family: "Segoe UI", "Liberation Sans", Arial, "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP", sans-serif; font-weight: bold; color: #fff; }
 .coop-hud [hidden] { display: none !important; }
-.coop-hud .strip { position: absolute; left: calc(20px * var(--u)); top: calc(62px * var(--u)); padding: calc(6px * var(--u)) calc(16px * var(--u)); background: rgba(18, 23, 33, 0.85); font-size: calc(22px * var(--u)); border-bottom: 3px solid #66ccff; white-space: nowrap; }
+.coop-hud button { pointer-events: auto; font: inherit; color: inherit; }
+.coop-hud .strip-row { position: absolute; left: max(calc(20px * var(--u)), var(--sal)); top: calc(var(--top-total) + 8px * var(--u)); display: flex; align-items: stretch; gap: calc(8px * var(--u)); }
+.coop-hud .strip { padding: calc(6px * var(--u)) calc(16px * var(--u)); background: rgba(18, 23, 33, 0.85); font-size: calc(22px * var(--u)); border-bottom: 3px solid #66ccff; white-space: nowrap; }
 .coop-hud .strip.p1 { border-bottom-color: #ff9933; }
-.coop-hud .abil { position: absolute; left: calc(20px * var(--u)); bottom: calc(150px * var(--u)); padding: calc(6px * var(--u)) calc(14px * var(--u)); background: rgba(18, 23, 33, 0.85); font-size: calc(22px * var(--u)); white-space: pre; border-left: 3px solid #ffd673; }
+.coop-hud .abil { position: absolute; left: max(calc(20px * var(--u)), var(--sal)); bottom: calc(var(--bot-total) + 96px * var(--u)); display: flex; align-items: center; gap: calc(14px * var(--u)); padding: calc(6px * var(--u)) calc(14px * var(--u)); background: rgba(18, 23, 33, 0.85); font-size: calc(22px * var(--u)); white-space: pre; border-left: 3px solid #ffd673; }
 .coop-hud .abil.combo { color: #ffd933; border-left-color: #ffd933; }
-.coop-hud .union { position: absolute; left: 50%; transform: translateX(-50%); top: calc(160px * var(--u)); padding: calc(10px * var(--u)) calc(22px * var(--u)); background: rgba(40, 30, 10, 0.92); border: 2px solid #ffd673; font-size: calc(28px * var(--u)); color: #ffd673; }
-.coop-hud .banners { position: absolute; left: 0; right: 0; top: calc(235px * var(--u)); display: flex; flex-direction: column; align-items: center; gap: calc(6px * var(--u)); }
+.coop-hud .abil .slot { background: none; border: 0; padding: 0; text-align: left; cursor: default; }
+.coop-hud .abil .slot.target { color: #ffd933; text-decoration: underline; }
+.coop-hud .union { position: absolute; left: 50%; transform: translateX(-50%); top: calc(var(--top-total) + 106px * var(--u)); display: flex; align-items: center; gap: calc(14px * var(--u)); padding: calc(10px * var(--u)) calc(22px * var(--u)); background: rgba(40, 30, 10, 0.92); border: 2px solid #ffd673; font-size: calc(28px * var(--u)); color: #ffd673; }
+.coop-hud .banners { position: absolute; left: 0; right: 0; top: calc(var(--top-total) + 181px * var(--u)); display: flex; flex-direction: column; align-items: center; gap: calc(6px * var(--u)); }
 .coop-hud .banner { padding: calc(6px * var(--u)) calc(22px * var(--u)); background: rgba(10, 13, 20, 0.92); font-size: calc(30px * var(--u)); border: 2px solid #ff5959; color: #ff8080; }
 .coop-hud .banner.combo { border-color: #ffd933; color: #ffd933; }
 .coop-hud .banner.offline { border-color: #ffbf66; color: #ffbf66; }
 .coop-hud .banner.siege { border-color: #ff5959; color: #ff6666; }
+/* touch buttons (shown while the last pointer is a finger; html.touching) */
+.coop-hud .tbtn { min-height: 44px; min-width: 88px; padding: 0 12px; font-size: max(14px, calc(22px * var(--u))); background: var(--button-tint, rgb(115, 133, 158)); border: 2px solid rgba(255, 219, 133, 0.9); border-radius: 6px; }
+.coop-hud .tbtn:active { background: #243047; }
+.coop-hud .tbtn.no { background: #8a3a3a; }
+html.touching .coop-hud .abil .slot { min-height: 44px; padding: 0 12px; background: rgba(51, 69, 97, 0.96); border: 2px solid rgba(255, 219, 133, 0.9); border-radius: 6px; cursor: pointer; }
+html.mobile-ui .coop-hud .strip { font-size: max(12px, calc(22px * var(--u))); }
+html.mobile-ui .coop-hud .abil, html.mobile-ui .coop-hud .union, html.mobile-ui .coop-hud .banner { font-size: max(13px, calc(24px * var(--u))); }

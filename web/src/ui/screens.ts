@@ -3,7 +3,7 @@
 // Layout numbers are the Unity anchoredPosition / sizeDelta values (reference 1920x1080, centre origin, y up) times --u.
 import { computeRewardChooser, GamePhase, type GameState } from "../core";
 import type { Flow } from "../flow";
-import { hudBarPx } from "../render/camera";
+import { getLang, switchLang, t, tm } from "../i18n";
 import "./screens.css";
 
 /** PauseMenuUI.ShowStatus seconds */
@@ -40,6 +40,14 @@ function text(cls: string, str: string, x: number, y: number, w: number, h: numb
   return t;
 }
 
+/** P8: pause-menu extras (UI scale, fullscreen). */
+export interface PauseExtras {
+  uiScale(): number;
+  stepUiScale(dir: 1 | -1): void;
+  /** Fullscreen is offered only where the browser has it (not on iPhone Safari) */
+  fullscreen?: { supported(): boolean; active(): boolean; toggle(): void };
+}
+
 export class Screens {
   readonly root = el("div");
   private flow: Flow;
@@ -71,14 +79,18 @@ export class Screens {
   private pauseSaveTitle: HTMLButtonElement;
   private pauseHint: HTMLElement;
   private pauseStatus: HTMLElement;
+  private scaleValue: HTMLElement;
+  private fsBtn: HTMLButtonElement | null = null;
+  private extras: PauseExtras | null;
   private statusSeen = -1;
   private statusUntil = 0;
   // game over
   private over = el("div", "screen gameover");
   private overSub: HTMLElement;
 
-  constructor(parent: HTMLElement, flow: Flow, getState: () => GameState, handlers: { onPickReward(index: number): void; onHoverReward(index: number): void; playerId(): number }) {
+  constructor(parent: HTMLElement, flow: Flow, getState: () => GameState, handlers: { onPickReward(index: number): void; onHoverReward(index: number): void; playerId(): number }, extras: PauseExtras | null = null) {
     this.flow = flow;
+    this.extras = extras;
     this.getState = getState;
     this.onPickReward = handlers.onPickReward;
     this.onHoverReward = handlers.onHoverReward;
@@ -92,7 +104,7 @@ export class Screens {
     bg.alt = "";
     bg.draggable = false;
     const logo = el("div", "abs logo");
-    logo.textContent = "TOWER DEFENSE";
+    logo.textContent = t("ui.logo");
     logo.style.left = "50%";
     logo.style.top = "35%"; // anchor y 0.65
     const divider = el("img", "abs divider");
@@ -102,20 +114,25 @@ export class Screens {
     divider.style.top = "calc(35% + 52px * var(--u))";
     divider.style.width = "calc(900px * var(--u))";
     divider.style.height = "calc(40px * var(--u))";
-    this.continueBtn = button("CONTINUE", 0, 60, 320, 90, 36, () => flow.clickContinue());
+    this.continueBtn = button(t("ui.continue"), 0, 60, 320, 90, 36, () => flow.clickContinue());
     this.continueBtn.id = "btn-continue";
-    const start = button("START", 0, -80, 320, 90, 36, () => flow.clickStart());
+    const start = button(t("ui.start"), 0, -80, 320, 90, 36, () => flow.clickStart());
     start.id = "btn-start";
-    const coopBtn = button("CO-OP", 0, -220, 320, 90, 36, () => flow.openLobby());
+    const coopBtn = button(t("ui.coop"), 0, -220, 320, 90, 36, () => flow.openLobby());
     coopBtn.id = "btn-coop";
     this.titleStatus = text("status warn", "", 0, -330, 900, 40, 24);
-    this.title.append(bg, logo, divider, this.continueBtn, start, coopBtn, this.titleStatus);
+    // language switch (title only: no game or CO-OP room is in progress here, so the reload loses nothing)
+    const lang = button(t("ui.langButton"), 760, 490, 300, 56, 24, () => switchLang(getLang() === "ja" ? "en" : "ja"));
+    lang.id = "btn-lang";
+    lang.title = t("ui.langButtonTitle");
+    lang.classList.add("lang-btn");
+    this.title.append(bg, logo, divider, this.continueBtn, start, coopBtn, this.titleStatus, lang);
 
     // overwrite confirm (TitleScreenManager.CreateConfirmOverlay)
-    const msg = text("white", "Starting a new game will overwrite your saved game.\nContinue?", 0, 80, 900, 160, 32);
-    const yes = button("START NEW GAME", -170, -60, 320, 90, 32, () => flow.confirmOverwriteYes());
+    const msg = text("white", t("ui.confirmOverwrite"), 0, 80, 900, 160, 32);
+    const yes = button(t("ui.startNewGame"), -170, -60, 320, 90, 32, () => flow.confirmOverwriteYes());
     yes.id = "btn-confirm-yes";
-    const no = button("CANCEL", 170, -60, 320, 90, 32, () => flow.confirmOverwriteNo());
+    const no = button(t("ui.cancel"), 170, -60, 320, 90, 32, () => flow.confirmOverwriteNo());
     no.id = "btn-confirm-no";
     this.confirm.append(msg, yes, no);
     this.title.appendChild(this.confirm);
@@ -135,24 +152,37 @@ export class Screens {
     // ---- pause menu (PauseMenuUI.CreateLayout; QUIT GAME omitted)
     const dim = el("div", "dim");
     this.pauseStatus = text("status ok", "", 0, 160, 600, 50, 28);
-    this.pauseSave = button("SAVE", 0, 0, 280, 72, 30, () => flow.saveNow());
+    this.pauseSave = button(t("ui.save"), 0, 0, 280, 72, 30, () => flow.saveNow());
     this.pauseSave.id = "btn-save";
     this.pauseHint = text("hint", "", 0, -44, 500, 40, 18);
-    this.pauseSaveTitle = button("SAVE & TITLE", 0, -100, 280, 72, 30, () => flow.saveAndTitle());
+    this.pauseSaveTitle = button(t("ui.saveAndTitle"), 0, -100, 280, 72, 30, () => flow.saveAndTitle());
     this.pauseSaveTitle.id = "btn-save-title";
-    const resume = button("RESUME", 0, 80, 280, 72, 30, () => flow.closePause());
+    const resume = button(t("ui.resume"), 0, 80, 280, 72, 30, () => flow.closePause());
     resume.id = "btn-resume";
-    this.pause.append(dim, text("gold", "PAUSED", 0, 230, 600, 90, 64), this.pauseStatus, resume, this.pauseSave, this.pauseHint, this.pauseSaveTitle);
+    this.pause.append(dim, text("gold", t("ui.paused"), 0, 230, 600, 90, 64), this.pauseStatus, resume, this.pauseSave, this.pauseHint, this.pauseSaveTitle);
+    // P8: UI scale (- 1.5x +) and Fullscreen on one row at the bottom (so they stay on screen even at UI scale 2)
+    this.scaleValue = text("gold", "", -80, -205, 110, 72, 30);
+    const minus = button("-", -170, -205, 80, 72, 36, () => this.extras?.stepUiScale(-1));
+    minus.id = "btn-ui-minus";
+    const plus = button("+", 10, -205, 80, 72, 36, () => this.extras?.stepUiScale(1));
+    plus.id = "btn-ui-plus";
+    this.scaleValue.id = "ui-scale-value";
+    this.pause.append(text("white", t("ui.uiScale"), -330, -205, 230, 72, 24), minus, this.scaleValue, plus);
+    if (extras?.fullscreen?.supported()) {
+      this.fsBtn = button(t("ui.fullscreen"), 235, -205, 290, 72, 24, () => extras.fullscreen?.toggle());
+      this.fsBtn.id = "btn-fullscreen";
+      this.pause.appendChild(this.fsBtn);
+    }
 
     // ---- game over (GameOverUI.CreateLayout)
     const dim2 = el("div", "dim over-dim");
     this.overSub = text("white", "", 0, -10, 800, 50, 28);
-    const retry = button("RETRY", -180, -100, 280, 80, 32, () => flow.retry());
+    const retry = button(t("ui.retry"), -180, -100, 280, 80, 32, () => flow.retry());
     retry.id = "btn-retry";
     this.retryBtn = retry;
-    const toTitle = button("TITLE", 180, -100, 280, 80, 32, () => flow.gameOverTitle());
+    const toTitle = button(t("ui.title"), 180, -100, 280, 80, 32, () => flow.gameOverTitle());
     toTitle.id = "btn-over-title";
-    this.over.append(dim2, text("red", "GAME OVER", 0, 80, 1200, 160, 110), this.overSub, retry, toTitle);
+    this.over.append(dim2, text("red", t("ui.gameOver"), 0, 80, 1200, 160, 110), this.overSub, retry, toTitle);
 
     this.root.append(this.title, this.reward, this.tut, this.pause, this.over);
     // z-order: reward < tutorial < pause < game over (Canvas sortingOrder 0 / 100 / 250 / 300)
@@ -161,13 +191,6 @@ export class Screens {
     this.pause.style.zIndex = "3";
     this.over.style.zIndex = "4";
     this.title.style.zIndex = "5";
-    this.setLayout(window.innerWidth, window.innerHeight);
-
-  }
-
-  /** CanvasScaler emulation (reference 1920x1080, match 0.5): the same factor as the HUD. */
-  setLayout(width: number, height: number): void {
-    this.root.style.setProperty("--u", String(hudBarPx(width, height) / 54));
   }
 
   /** Per-frame sync. `nowSec` is wall-clock seconds (status messages time out in real time, like Time.unscaledDeltaTime). */
@@ -180,17 +203,21 @@ export class Screens {
     if (onTitle) {
       const has = f.hasSave();
       this.continueBtn.disabled = !has;
-      this.titleStatus.textContent = f.status;
+      this.titleStatus.textContent = tm(f.status);
     }
 
     const inGame = f.screen === "game";
     const over = inGame && state.phase === GamePhase.GameOver;
     this.over.hidden = !over;
-    if (over) this.overSub.textContent = `Reached Wave ${state.wave}`;
+    if (over) this.overSub.textContent = t("ui.reachedWave", { n: state.wave });
 
     this.retryBtn.hidden = f.coop;
     this.pause.hidden = !(inGame && f.pauseOpen && !over);
-    if (!this.pause.hidden) this.updatePause(nowSec);
+    if (!this.pause.hidden) {
+      this.updatePause(nowSec);
+      if (this.extras) this.scaleValue.textContent = `${this.extras.uiScale()}x`;
+      if (this.fsBtn) this.fsBtn.textContent = this.extras?.fullscreen?.active() ? t("ui.exitFullscreen") : t("ui.fullscreen");
+    }
 
     this.tut.hidden = !(inGame && f.tutorial.active);
     if (!this.tut.hidden) {
@@ -208,14 +235,14 @@ export class Screens {
     const coop = f.coop;
     this.pauseSave.hidden = coop; // CO-OP: saves are disabled
     this.pauseSave.disabled = !allowed;
-    this.pauseSaveTitle.textContent = coop ? "LEAVE MATCH" : allowed ? "SAVE & TITLE" : "TITLE";
-    this.pauseHint.textContent = coop ? "The match keeps running while this menu is open." : allowed ? "" : "Save is available during the Setup phase.";
+    this.pauseSaveTitle.textContent = coop ? t("ui.leaveMatch") : allowed ? t("ui.saveAndTitle") : t("ui.title");
+    this.pauseHint.textContent = coop ? t("ui.hintCoopPause") : allowed ? "" : t("ui.hintSaveSetup");
     if (f.statusSeq !== this.statusSeen) {
       this.statusSeen = f.statusSeq;
       this.statusUntil = nowSec + STATUS_SECONDS;
     }
     const showStatus = f.status !== "" && nowSec < this.statusUntil;
-    this.pauseStatus.textContent = showStatus ? f.status : "";
+    this.pauseStatus.textContent = showStatus ? tm(f.status) : "";
     this.pauseStatus.classList.toggle("fail", f.status === "SAVE FAILED");
   }
 
@@ -234,10 +261,12 @@ export class Screens {
       state.rewardOffer!.offers.forEach((o, i) => {
         const b = el("button", "reward-card abs");
         at(b, xs[i] ?? 0, 0, 320, 320);
+        // narrow screens (a phone at 844 px): the outer cards move in so that all three fit (--reward-x, layout.ts)
+        b.style.left = `calc(50% + var(--reward-x) * ${i - 1} * 1px * var(--u))`;
         const t = el("span", "t");
-        t.textContent = o.title;
+        t.textContent = tm(o.title);
         const d = el("span", "d");
-        d.textContent = o.description;
+        d.textContent = tm(o.description);
         const k = el("span", "k");
         k.textContent = `[${i + 1}]`;
         b.append(t, d, k);
@@ -255,8 +284,8 @@ export class Screens {
     if (!coop) return;
     const chooser = computeRewardChooser(state.rewardOffer!.wave);
     const mine = chooser === this.playerId();
-    const name = chooser === 0 ? "PLAYER 1 (BLUE)" : "PLAYER 2 (ORANGE)";
-    this.rewardHead.textContent = mine ? "YOUR PICK" : `${name} IS CHOOSING...`;
+    const name = chooser === 0 ? t("ui.player1") : t("ui.player2");
+    this.rewardHead.textContent = mine ? t("ui.yourPick") : t("ui.isChoosing", { name });
     this.rewardHead.classList.toggle("mine", mine);
     const hover = state.coop.rewardHover;
     this.rewardCards.forEach((b, i) => {
@@ -264,7 +293,7 @@ export class Screens {
       b.classList.toggle("hover", i === hover);
     });
     const c = state.coop;
-    const row = (p: number): string => `P${p + 1}  Kills ${state.killCounts[p] ?? 0}  Damage ${Math.round(c.damageDealt[p] ?? 0)}  Rescues ${c.rescues[p] ?? 0}`;
-    this.rewardContrib.textContent = `WAVE ${state.rewardOffer!.wave} CONTRIBUTION   ${row(0)}   |   ${row(1)}`;
+    const row = (p: number): string => `P${p + 1}  ${t("ui.kills")} ${state.killCounts[p] ?? 0}  ${t("ui.damage")} ${Math.round(c.damageDealt[p] ?? 0)}  ${t("ui.rescues")} ${c.rescues[p] ?? 0}`;
+    this.rewardContrib.textContent = `${t("ui.contribution", { n: state.rewardOffer!.wave })}   ${row(0)}   |   ${row(1)}`;
   }
 }

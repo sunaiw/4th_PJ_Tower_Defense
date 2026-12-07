@@ -1,11 +1,11 @@
 # ブラウザ版 仕様（spec.md）
 
-> 最終更新：2026-12-08（P3・P4 完了時点）
+> 最終更新：2026-12-08（P8 スマホ対応の実装時点。P3・P4・P5〜P7 は完了済み）
 > 対象：`web/`（TypeScript + Vite + Canvas 2D）。Unity 版（リポジトリルートの `Assets/`）の移植。
 
 ## 1. 目的
 
-Unity 版タワーディフェンスをブラウザ（PC のみ・マウス操作）で遊べるようにする。ゲーム内の文字は英語。
+Unity 版タワーディフェンスをブラウザ（PC：マウス＋キーボード／スマホ：タッチ・横画面）で遊べるようにする。ゲーム内の文字は英語と日本語（タイトル画面で切り替え。8.10）。スマホ対応は 2026-12-08 に対象へ追加し、P8 で実装した（第 10 章。実機の iOS Safari・Android Chrome では未確認）。
 ロジック（`src/core`）と描画・入力（`src/render` `src/ui` `src/input`）を分離し、将来の CO-OP（P6）でホストだけが core を動かせる形にする。
 
 - 実装計画・決定表（方式、CO-OP 案A、公開方法、対象環境など）：[implementation-plan.md](./implementation-plan.md) の「0. 決定事項」を正とする。
@@ -329,9 +329,21 @@ Unity の `Tower.cs` / `Enemy.cs` / `Bullet.cs` / `HUDManager.cs` を調べた�
 - 報酬の暗転・カードの位置は Unity のシーン値、文字サイズは近似。タイトルロゴの金縁取りは CSS の `-webkit-text-stroke` による近似（Unity は TMP のアウトライン／アンダーレイ）。
 - P3・P4 のテスト 45 件：`tests/save-storage.test.ts`（9：ストレージ往復・壊れたデータ・例外を投げるストレージ・構造的に壊れたセーブの拒否）、`tests/screen-flow.test.ts`（20：タイトル → ゲーム、上書き確認、CONTINUE、セーブ往復、ポーズ、ゲームオーバー、`skipTutorial`、ブロック）、`tests/tutorial.test.ts`（8）、`tests/forest.test.ts`（8）。合計 145 件。
 
+### 8.10 言語切替（English / 日本語）
+
+- 実装：`src/i18n.ts`。`en` 辞書と `ja` 辞書（`ja` は `Record<keyof typeof en, string>` なので訳し漏れは `tsc` で落ちる）、`t(key, params?)`（`{n}` 形式の置換）、`getLang()` / `setLang()` / `switchLang()`。
+- **保存キー**：`localStorage` の `td.lang`（値は `en` または `ja`）。セーブデータ（`tower-defense.savegame`）とは別で、セーブには表示文字列を入れない。
+- **判定順**：① `td.lang` が `en` / `ja` ならそれ → ② 無ければ `navigator.language` が `ja` で始まれば日本語 → ③ それ以外は英語。`initLang()` は `main.ts` の先頭で 1 回だけ呼ぶ。`<html lang>` も合わせて更新する。vitest では `initLang()` を呼ばないので英語のまま（既存テストの英語文言を壊さない）。
+- **切替場所**：タイトル画面の右上の `English / 日本語` ボタン（`#btn-lang`）。押すと `td.lang` を保存して `location.reload()`。CO-OP のロビー・ルーム中とゲーム進行中にはボタンを出さない（リロードで進行や接続を失わないため。タイトルに戻れば CO-OP のルームは既に閉じている）。
+- **ゲームロジックの文字列は英語のまま**：core の却下理由・トースト（`towers.ts` `coop.ts` `rewards.ts` `abilities.ts` `commands.ts`）、報酬カードの題名と説明、アビリティ名・コンボ名、タワーの `displayName`、`flow.status`（`SAVED` など）、CO-OP の通信（`toast` / `res.msg` / `bye.reason`）とサーバのエラー文は、プロトコルと既存テストのために英語のまま運ぶ。UI が表示するときに `tm(english)` で訳す。`tm` は辞書の `msg.*` を雛形（`{tower}` `{n}` などの穴あき）として照合し、`{tower}` `{ability}` `{phase}` の中身も名前として訳す。見つからなければ英語のまま表示する。→ **CO-OP でホストとクライアントの言語が違っていても、それぞれ自分の言語で表示される**。プロトコル（`PROTOCOL_VERSION`）は変更なし。
+- **訳の方針**：`ja` の語は仕様書に合わせる（ヒーラー・タンク・スプラッシュ・フロスト・アウトポスト・コア・ユニオン）。ボタンの幅に収まる短さにする。チュートリアルは `tut.*` キー（`tutorial.ts` は文言ではなくキーを持ち、`Tutorial.text` が現在の言語で返す。`TUTORIAL_PAGES` は英語の文言を返す）。
+- **フォント**：`hud.css` `lobby.css` `screens.css` と `renderer.ts` の `font-family` に `"Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP"` を英字フォントの後に追加。
+- **テスト**：`tests/i18n.test.ts`。`ja` に空文字・`en` と同一の未訳がないこと（意図的に同一のキーは許可リスト）、`{placeholder}` が両言語で一致すること、判定順、core が出す英語メッセージがすべて訳せること。
+- **未対応・注意**：デバッグ用の `?autotest`（`src/debug.ts`）の出力と Canvas 上の `HP: x/y` `#n` は数値・記号のみで翻訳しない。スマホ向けの HUD の縮小・カードの短縮表示は P8 で対応した（第 10 章）。
+
 ## 9. CO-OP（P6：`worker/` `src/shared/` `src/net/` `src/core/coop.ts`）
 
-Unity の CO-OP（Step 4-x、`Docs/CO-OP仕様書`）を、**案A（ホスト権威）**で移植した。Durable Object（DO）は 2 席のあいだでメッセージを中継するだけで、ゲームの中身は持たない。ホストのブラウザが core を動かし、クライアントは受け取った状態を描画する。ルームコードで入室する（マッチメイキングなし）。PC 専用。
+Unity の CO-OP（Step 4-x、`Docs/CO-OP仕様書`）を、**案A（ホスト権威）**で移植した。Durable Object（DO）は 2 席のあいだでメッセージを中継するだけで、ゲームの中身は持たない。ホストのブラウザが core を動かし、クライアントは受け取った状態を描画する。ルームコードで入室する（マッチメイキングなし）。PC・スマホ（タッチ）どちらでも遊べる（スマホの操作は第 10 章）。
 
 ### 9.1 構成
 
@@ -393,3 +405,44 @@ ownerId と Last Hit（撃破者に kills が付く）／売却は自分のタ�
 - 自動テスト：`tests/coop.test.ts`（ルール）、`tests/room.test.ts`（ルーム状態機械）、`tests/net.test.ts`（プロトコル検証・スナップショット往復とサイズ・偽ソケットの 2 者ループバック：入室、READY、START、クライアントの配置がホストに反映され戻る、クライアントは core を進めない、ホスト専用 Command の拒否、切断、3 人目の拒否）。
 - 実機：ローカルの `wrangler dev`（ログイン不要）を、別プロファイルのヘッドレス Edge 2 つで操作した。結果は `implementation-plan.md` の P6 に記載。
 - 未確認：本番の Cloudflare 上の動作、Chrome / Firefox、実際の遅延のある回線、長時間プレイ、DO の課金実測。
+
+## 10. スマホ（タッチ）対応（P8：`src/input/touch*.ts` `src/ui/layout*.ts` ほか）
+
+PC の操作は変えず、同じゲームを指でも遊べるようにした。マウスと指はどちらも常に受け付ける。
+
+### 10.1 構成
+- `src/ui/layout.ts`：`computeLayout(w, h, uiScale, mobile, insets)` が単一の Layout（u・上下バー・安全域・フィールド可動域・報酬カード X）を返す。CSS 変数（`ui/layoutDom.ts` の `applyLayoutVars`）とカメラ（`fitCamera`）が同じ値を使うので、HUD とフィールドが食い違わない。
+- `src/render/camera.ts`：フィット倍率 × ズーム（1〜3 倍）、アンカーはフィールド可動域の中心、フィールド端でクランプ。`pinchCamera`、`resetCamera`。画面サイズが変わるとズームを 1 倍に戻す。
+- `src/input/inputMode.ts`：`mobileUi`（coarse pointer、`?touch=1`、`?mobile=1`）、`isTouch`（最後の操作が指）。`<html>` に `mobile-ui` / `touching` クラスを付け、キー操作のヒントを隠す。
+- `src/input/controller.ts`：Pointer Events。マウスの経路は従来どおり。指は `touchInput.ts`（指の管理）→ `touchGesture.ts`（ピンチ・2 本指パン。10th_PJ_Factory_Line の移植）→ `touchWorld.ts`（配置・タップ・キャンセルの状態機械）で処理し、毎フレーム `frame(now)` で進める。
+- `src/ui/touchControls.ts`：Cancel ボタン、`SELL (+n)` ボタン、アビリティ対象選択のヒント。
+- `src/ui/fullscreen.ts`、`src/ui/fpsMeter.ts`（`?fps`。`window.__fps`）。
+
+### 10.2 操作
+- **配置**：カードをタップして選択 → フィールドに指を置くと指の 44px 上にプレビュー → 指を離した位置で配置。離す前に 2 本目の指を置く、または UI の上で離すとキャンセル。Cancel ボタンでも選択解除。
+- **選択**：タワー・コアをタップすると射程リングと HP が出て（金枠）、タワーなら `SELL (+n)` ボタンが出る。空きマスのタップで解除。タップの許容は 10px、選択の拾い半径は 22px（最低 1 セル）。長押し売却は作らない（`contextmenu` はタッチでは無視）。
+- **カメラ**：2 本指のピンチで 1〜3 倍、2 本指ドラッグでパン。1 本指のドラッグではパンしない（配置と区別するため）。
+- **報酬**：カードをタップ。**ポーズ**：右下の Menu ボタン。
+
+### 10.3 UI 倍率・安全域・画面
+- UI 倍率 0.8 / 1 / 1.25 / 1.5 / 1.75 / 2（ポーズメニューの − / + ）。`localStorage` の `tower-defense.ui_scale` に保存。既定はタッチ端末 1.5、PC 1。`hudBarPx` と CSS 変数は同じ係数。
+- 下バーはスマホで 44px 以上。カードはアイコン＋数字の短縮表示（タップで詳細は `title`）。844×390 でバーの項目高は 38px（目標 40px にわずかに届かない）。
+- `viewport-fit=cover`＋`env(safe-area-inset-*)` をバー・フィールドに反映（`?safe=l,t,r,b` で上書きできる）。ズーム禁止・`touch-action: none`・コンテキストメニュー抑止。
+- ポーズメニュー・ロビーは画面の高さに合わせて縮む（`--u-pause`、`--u-lobby`）。ポーズメニューに Fullscreen ボタン（対応環境のみ。横画面ロックも試みる）。
+- 縦持ち：「Rotate your device」を重ねる。シングルは進行を止め、CO-OP は表示だけ（相手が待つため止めない）。
+- `visibilitychange`（hidden）：シングルは一時停止し、Setup 中なら保存する。**既知の制約**：CO-OP ではスマホのアプリ切り替えで WebSocket が切れることがあり、ホストなら試合が終わる。再接続は作っていない。
+
+### 10.4 CO-OP のタッチ
+- 状態帯に TRANSFER ボタン、ユニオン要求に APPROVE / REJECT ボタン（F / G と同じ）。アビリティ枠をタップ → 対象選択モード（フィールドをタップで使用、Cancel で中止）。Setup 中は「Defense 中のみ」の通知。
+- 指を離すと相手側のカーソルは約 1.5 秒で消える。チュートリアルはタッチ用の文言に差し替える（Defense の 1 ページも）。
+
+### 10.5 判断
+- プレビューは指の 44px 上（画面 px。ズームに比例させない）。下バーは最低 44px。ロビー・ポーズはスマホのときだけ高さで縮める。
+- 既存バグの修正：`html.sprites #toast` が全幅になっていたので `position: absolute` にした。
+- `?autotest=title` などの検証用フックは従来どおり。
+
+### 10.6 検証
+- 自動テスト：`tests/touch.test.ts` 45 件（ジェスチャ、レイアウト・安全域・UI 倍率とカメラの一致、ピンチのクランプ、離して配置・2 本目の指で取消、タップ選択と SELL、縦持ち・hidden・チュートリアル・InputMode）。全体 252 件、`npm run typecheck` / `npm test` / `npm run build` 成功。
+- ヘッドレス Edge（CDP のタッチ・モバイルエミュレーション 844×390）：チュートリアル、カード選択→プレビュー→離して配置、2 本目の指／バー上で離す／Cancel での取消、タワー・コアのタップ選択と SELL、ピンチ・パン（3 倍まで）、ウェーブ開始から報酬、ポーズの UI 倍率（保存・再読込後も維持、2 倍でも収まる）、`?safe=`、縦持ちで進行停止、hidden で一時停止、`?touch=1` のマウス 1 本指。CO-OP は `wrangler dev` に PC 1 つ＋タッチ 1 つで、ロビー、TRANSFER、ユニオンの APPROVE、アビリティのタップ→対象選択→使用、相手カーソルの消失（約 1.5 秒）を確認。PC のマウス操作（カード→配置、右クリック売却、ホバー、Esc でポーズ）も確認。コンソールエラーなし（favicon の 404 のみ）。
+- 性能：ヘッドレス Edge、844×390 モバイル、CPU 4 倍スロットル、`?autotest=wave&ff=10&fps`（敵 4 体）で 60 fps、描画 0.24ms/フレーム、最大フレーム 16.8ms。重いウェーブ・実機 GPU は未計測。
+- **未確認**：iOS Safari・Android Chrome の実機（ブラウザ UI、ホーム画面、画面回転、フルスクリーン、横画面ロック、`env(safe-area-inset-*)` の実値、ピンチ時のブラウザズーム）、CO-OP の APPROVE/REJECT の REJECT 側、バックグラウンド復帰後の CO-OP。ポーズタイトルが小さい高さで Wave Start に重なるのは見た目の問題として残る。アビリティ対象選択のヒントが状態帯に重なる場合がある。

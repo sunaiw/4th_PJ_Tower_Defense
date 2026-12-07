@@ -1,11 +1,12 @@
 // Entry point: title -> game (flow.ts decides which), HUD + canvas + screens (title / reward / tutorial / pause / game over).
 import "./ui/theme.css";
 import { GamePhase, type TowerType } from "./core";
+import { initLang, t } from "./i18n";
 import { runAutotest } from "./debug";
 import { Flow } from "./flow";
 import { InputController } from "./input/controller";
+import { InputMode, applyInputModeClasses, initInputMode } from "./input/inputMode";
 import { getPlacementPreview, type PlacementPreview } from "./input/preview";
-import { hudBarPx } from "./render/camera";
 import { Renderer } from "./render/renderer";
 import { CoopManager } from "./net/coop";
 import { Session } from "./session";
@@ -15,8 +16,51 @@ import { Hud } from "./ui/hud";
 import { SaveStore } from "./ui/saveStorage";
 import { Screens } from "./ui/screens";
 import { initTheme } from "./ui/theme";
+import { FpsMeter } from "./ui/fpsMeter";
+import { fullscreenSupported, isFullscreen, toggleFullscreen } from "./ui/fullscreen";
+import { computeLayout, loadUiScale, saveUiScale, stepScale, type Layout } from "./ui/layout";
+import { applyLayoutVars, readSafeInsets } from "./ui/layoutDom";
+import { TouchControls } from "./ui/touchControls";
+
+/** localStorage, or null when the browser blocks it */
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** "Rotate your device" notice (a phone held in portrait). Built here because it also needs the Flow. */
+function buildRotateOverlay(): { root: HTMLElement; sub: HTMLElement } {
+  const root = document.createElement("div");
+  root.id = "rotate-overlay";
+  const icon = document.createElement("div");
+  icon.className = "icon";
+  icon.textContent = "↻";
+  const big = document.createElement("div");
+  big.className = "big";
+  big.textContent = t("ui.rotate");
+  const sub = document.createElement("div");
+  sub.className = "sub";
+  root.append(icon, big, sub);
+  root.hidden = true;
+  document.body.appendChild(root);
+  return { root, sub };
+}
 
 async function main(): Promise<void> {
+  initLang(); // before any DOM text is built
+  const query = new URLSearchParams(window.location.search);
+  initInputMode({ search: window.location.search, coarse: window.matchMedia("(pointer: coarse)").matches });
+  applyInputModeClasses();
+  // the browser must not zoom / open menus while playing with fingers
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+  let uiScale = loadUiScale(safeStorage(), InputMode.mobileUi);
+  let layout: Layout = computeLayout(window.innerWidth, window.innerHeight, uiScale, InputMode.mobileUi);
+  const fps = query.has("fps") ? new FpsMeter(document.body) : null;
+  const rotate = buildRotateOverlay();
   const canvas = document.getElementById("game") as HTMLCanvasElement;
   const renderer = new Renderer(canvas);
   const session = new Session();
@@ -25,7 +69,13 @@ async function main(): Promise<void> {
   const coop = new CoopManager({ session, onMatchStart: (s) => flow.enterCoopGame(s) });
   flow.onToTitle = () => coop.leave();
   const lobby = new LobbyView(document.body, flow, coop);
-  const coopHud = new CoopHud(document.body);
+  const coopHud = new CoopHud(document.body, {
+    onApprove: () => session.dispatch({ type: "respondUnion", approve: true }),
+    onReject: () => session.dispatch({ type: "respondUnion", approve: false }),
+    onTransfer: () => session.dispatch({ type: "transferCost" }),
+    onAbility: (slot) => input.beginTargeting(slot),
+  });
+  flow.tutorial.touch = InputMode.mobileUi;
 
   const hud = new Hud(document.body, {
     onSelectCard: (t: TowerType) => input.selectCard(t),
@@ -40,6 +90,14 @@ async function main(): Promise<void> {
       if (flow.coop) session.dispatch({ type: "hoverReward", index: i });
     },
     playerId: () => session.playerId,
+  }, {
+    uiScale: () => uiScale,
+    stepUiScale: (dir) => {
+      uiScale = stepScale(uiScale, dir);
+      saveUiScale(safeStorage(), uiScale);
+      onResize();
+    },
+    fullscreen: { supported: fullscreenSupported, active: isFullscreen, toggle: () => void toggleFullscreen() },
   });
   input = new InputController(
     canvas,
@@ -54,11 +112,13 @@ async function main(): Promise<void> {
         return true;
       }
       if (flow.blocking) return true;
-      if (input.selected !== null || input.rangeTowerIds.size > 0) return false;
+      if (input.hasSelection) return false;
       flow.openPause();
       return true;
     },
+    { onPinch: (prev, center, factor) => renderer.pinch(prev, center, factor) },
   );
+  const touchControls = new TouchControls(document.body, input);
   flow.onEnterGame = () => input.reset();
   session.onEvent((e) => {
     if (e.type === "toast") {
@@ -67,18 +127,25 @@ async function main(): Promise<void> {
     } else if (flow.coop) coopHud.onEvent(e, performance.now());
   });
 
-  const onResize = (): void => {
-    renderer.resize();
-    hud.setLayout(window.innerWidth, window.innerHeight);
-    screens.setLayout(window.innerWidth, window.innerHeight);
-    const u = hudBarPx(window.innerWidth, window.innerHeight) / 54;
-    lobby.setLayout(u);
-    coopHud.setLayout(u);
-  };
+  // One Layout (UI scale + safe-area insets) feeds the CSS variables of every UI root and the camera fit, so they never disagree.
+  function onResize(): void {
+    layout = computeLayout(window.innerWidth, window.innerHeight, uiScale, InputMode.mobileUi, readSafeInsets());
+    applyLayoutVars(layout);
+    renderer.resize(layout); // also resets zoom / pan to the fit
+    const portrait = InputMode.mobileUi && window.innerHeight > window.innerWidth;
+    flow.setPortrait(portrait);
+    rotate.root.hidden = !portrait;
+    rotate.sub.textContent = flow.coop ? t("ui.rotateSubCoop") : t("ui.rotateSub");
+  }
   window.addEventListener("resize", onResize);
+  window.addEventListener("orientationchange", onResize);
+  // phone: app switch / tab hidden -> single player pauses (and saves during Setup); CO-OP cannot pause
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flow.onPageHidden();
+  });
   onResize();
   await Promise.all([renderer.load(), initTheme()]);
-  runAutotest(session, input, flow, { coop });
+  runAutotest(session, input, flow, { coop, renderer });
 
   let last = performance.now();
   let pvKey = "";
@@ -89,6 +156,7 @@ async function main(): Promise<void> {
     const inGame = flow.screen === "game";
     hud.setVisible(inGame);
     input.coop = flow.coop;
+    input.frame(now);
     session.update(dt);
     if (flow.coop && inGame) coop.tick(now, input.cursorWorld);
     input.sync();
@@ -109,8 +177,10 @@ async function main(): Promise<void> {
     }
 
     if (inGame) {
+      const t0 = performance.now();
       renderer.draw(state, {
-        hoverCell: flow.blocking ? null : hc,
+        hoverCell: flow.blocking ? null : hc ?? input.inspectCell,
+        markCell: flow.blocking ? null : input.inspectCell,
         selected: sel,
         preview: pv,
         rangeTowerIds: input.rangeTowerIds,
@@ -118,11 +188,14 @@ async function main(): Promise<void> {
         partnerCursor: flow.coop ? coop.peerCursor(now) : null,
         nowMs: now,
       });
+      fps?.frame(now, performance.now() - t0);
       const co = flow.coop ? { playerId: session.playerId, isClient: session.role === "client" } : null;
       hud.update(state, sel, session.speed, session.paused, co);
       coopHud.setVisible(co !== null);
-      if (co) coopHud.update(state, session.playerId, now);
+      if (co) coopHud.update(state, session.playerId, now, input.targeting);
     } else coopHud.setVisible(false);
+    if (!rotate.root.hidden) rotate.sub.textContent = flow.coop ? t("ui.rotateSubCoop") : t("ui.rotateSub");
+    touchControls.update(inGame && !flow.blocking && state.phase !== GamePhase.GameOver, state, renderer.cam, session.playerId);
     lobby.update();
     screens.update(now / 1000);
     requestAnimationFrame(frame);

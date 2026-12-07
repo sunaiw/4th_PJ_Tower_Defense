@@ -2,7 +2,7 @@
 
 > 対象：Unity版（`Assets/Scripts`、約15,000行・40ファイル）を HTML/TypeScript に移植する
 > 計画：Opus ／ 実装：Sonnet（advisor に Opus）
-> 最終更新：2026-12-08（P5・P7 完了：シングルと CO-OP を 1 つの Worker で本番公開し、ポータルにカードを追加。本番で人が遊んでの確認は未実施。テスト 199 件）
+> 最終更新：2026-12-08（P8 スマホ対応を実装（実機未確認）。P5・P7 完了：シングルと CO-OP を 1 つの Worker で本番公開し、ポータルにカードを追加。本番で人が遊んでの確認は未実施。テスト 199 件）
 
 ## 0. 決定事項
 
@@ -15,7 +15,7 @@
 | 公開 | 単独の Worker としてデプロイし、`PJ/game-portal/public/index.html` にカードを追加する（Deck Gambit と同じ形）。公開 URL：https://tower-defense.media-log-cloudflare.workers.dev |
 | 進め方 | まずシングルプレイのみで公開（P1〜P5）。CO-OP はそのあと（P6〜P7） |
 | 表示言語 | ゲーム内の文字は英語（Unity版と同じ） |
-| 対象環境 | PC のみ（マウス操作前提）。スマホ・タッチ操作は対象外（2026-12-07 決定） |
+| 対象環境 | **PC（マウス + キーボード）とスマホ（タッチ、横画面）**。2026-12-07 は「PC のみ」としていたが、2026-12-08 にスマホも対象に変更（10th_PJ_Factory_Line のブラウザ版 W8 と同じ扱い）。スマホ対応は P8 で行う。マウスと指はどちらも常に受け付ける |
 
 ### 検討した CO-OP の方式（記録）
 
@@ -143,6 +143,62 @@ web/
 
 ### P7：CO-OP の公開　**完了（2026-12-08）**：P5 と同時に公開。本番での 2 人プレイは未確認
 - 本番デプロイ、ポータルのカードのタグに「オンライン協力」を追加
+
+### 言語切替（English / 日本語）　**実装完了（2026-12-08）**：`src/i18n.ts`（`td.lang` → `navigator.language` → 英語）、タイトル右上の切替ボタン、core・通信は英語のまま UI で `tm()` 訳。詳細は spec.md 8.10。CO-OP の 2 クライアント実機確認は未実施
+
+### P8：スマホ対応　**実装完了（2026-12-08）**：ヘッドレス Edge で確認。実機（iOS Safari / Android Chrome）は未確認
+
+- **結果**：Pointer Events 化、?touch=1、離して配置（指の 44px 上にプレビュー）、タップ選択と SELL、ピンチ 1〜3 倍・2 本指パン、UI 倍率 0.8〜2（保存、タッチ既定 1.5）、下バー 44px 以上、縦持ちオーバーレイ、フルスクリーン、hidden で一時停止、CO-OP のタッチ操作、タッチ用チュートリアル、?fps。テスト 252 件（touch.test.ts 45 件）。詳細は spec.md 第 10 章。
+- **確認**：ヘッドレス Edge（844×390 タッチ、CO-OP は wrangler dev で PC＋タッチ）、CPU 4 倍スロットルで 60 fps（敵 4 体）、PC のマウス回帰。
+- **未確認**：iOS Safari・Android Chrome の実機、env(safe-area-inset-*) の実値、重いウェーブの性能、CO-OP の REJECT ボタン・復帰後の接続。
+- **計画からの差**：下バーの項目高は 38px（目標 40px）。ロビー・ポーズはスマホで高さに合わせて縮める。ポータルのタグは「PC向け」→「PC / スマホ」（未デプロイ）。
+
+10th_PJ_Factory_Line のブラウザ版 W8（コミット `d3b8170`）を土台にする。流用元：`10th_PJ_Factory_Line/web/src/input/touchGesture.ts` `touchInput.ts` `touchActions.ts`、`src/ui/safeArea.ts` `touchControls.ts`、`tests/touch.test.ts`、同 `Docs/spec.md` の「タッチとスマホ」。4th は Unity 版にタッチ操作が無いので、操作の割り当ては下の表のとおりブラウザ版で決める。
+
+#### 前提（2026-12-08 時点の調査）
+- 入力は `input/controller.ts` が canvas の `mousemove` / `mousedown` / `contextmenu` と `keydown` で受けている。Pointer Events（`pointerdown` / `pointermove` / `pointerup` / `pointercancel`）に置き換え、`pointerType` でマウスと指を分ける。HUD・画面のボタンは `click` なのでタップでそのまま動く。報酬カードのホバー共有（`mouseenter`）だけは指で出ない
+- 1 セルの大きさ：フィールドは 36×18 セル。844×390（よくあるスマホの横画面）で全体をフィットさせると、HUD バーが約 22px、1 セルが**約 19px**（iPhone SE の 667×375 ではさらに小さい）。指で狙える目安（約 40px）に届かないので、**ピンチによる拡大と 2 本指の移動を入れる**（今のカメラは固定でフィットするだけ）
+- チュートリアル（`src/tutorial.ts`）に「left-click」「right-click」「hover」「press 1-6」を前提にした文言が 3 ページある
+- Obsidian に 4th の計画書・仕様書の写しは無い（PJ フォルダのみ）
+
+#### 操作の割り当て
+
+| PC の操作 | スマホの操作 |
+|---|---|
+| カードをクリック／`1`〜`6` | カードをタップ（同じ） |
+| カード選択中に左クリックで配置 | **指を置くと配置プレビューを出し、指を動かして位置を合わせ、離したときに配置**。2 本目の指が乗った、または UI の上で離した場合は配置しない。指で隠れないよう、プレビューは指の少し上（約 1 セル）に出すかを実装時に試して決める |
+| タワーにホバーで HP・射程、コアにホバーで HP | 動かさずにタップしたタワー・コアを「選択」し、射程リング・HP を出す（PC の左クリックのトグルと同じ状態を使う） |
+| タワーを右クリックで売却 | **タワーを選択すると、そのそばに `SELL (+n)` ボタンを出す**。長押しでの売却は誤操作が戻せないので使わない |
+| 空き地を右クリック／`Esc` で選択解除 | 画面右下の `Cancel` ボタン（選択中だけ出す）。空き地のタップでも解除 |
+| `Space` / `Enter` で Wave Start、`P`、`F` | 既存の HUD ボタン（Wave Start・PAUSE・倍速）で足りる |
+| `Esc` でポーズ | 既存の `MENU` ボタンで足りる |
+| 報酬の `1`〜`3` | カードのタップ（既存） |
+| カメラ操作は無い | 2 本指のピンチで拡大（フィットの 1〜3 倍程度）、2 本指で移動。最小倍率まで縮めるとフィットに戻る。1 本指は配置・選択に使うのでパンには使わない |
+| CO-OP：`F` 承認／`G` 拒否 | Union 承認のバナーに `APPROVE` / `REJECT` ボタンを付ける |
+| CO-OP：`T` Transfer | CO-OP HUD に `TRANSFER` ボタン |
+| CO-OP：Defense 中の `1` / `2` で能力（カーソル位置が対象） | 能力バーをタップすると対象選択の状態になり、フィールドをタップした位置で発動。`Cancel` で取り消す |
+| CO-OP：相手カーソルの表示 | タッチの側は最後に触れた位置を送り、指を離して約 1.5 秒で相手の画面から消す |
+
+#### やること
+- 入力：Pointer Events 化、TouchGesture（タップ・ピンチ・2 本指移動の判定）、2 本目の指が乗ったら 1 本目の操作を取り消す、UI の上で始めた指はワールドを動かさない。`?touch=1`（マウスを 1 本の指として扱う。10th と同じ）
+- カメラ：`render/camera.ts` に拡大率と中心のずれを持たせ、描画と `input/mapping.ts` の座標変換を同じカメラで行う。フィールドの外へ出すぎないよう制限する。リサイズ・向きの変更ではフィットに戻す
+- **UI scale**：ポーズメニューに 0.8 / 1 / 1.25 / 1.5 / 1.75 / 2 の切り替えを置き、localStorage に保存（既定はスマホ・タブレット 1.5、PC 1）。今の HUD は `--u = sqrt(W/1920 × H/1080)` と `--bar-h` を使い、カメラのフィット（`hudBarPx`）も同じ値を使っている。**UI scale を掛けるときは `hudBarPx` にも同じ倍率を掛け、HUD と盤面がずれないようにする**
+- 下バー：カード 6 枚 + 倍速・PAUSE・MENU が、844×390・UI scale 1.5 で押せる大きさ（目安 40px 以上）で並ぶか確かめ、入らなければカードのラベル（`Tower (Cost: 2)`）をアイコン + 数字だけに縮める。タッチ端末ではキー表記（`[1]` など）を出さない
+- SafeArea：`env(safe-area-inset-*)` の分だけ HUD を内側に置き、カメラの余白にも足す
+- `index.html`：viewport に `viewport-fit=cover`、`maximum-scale=1, user-scalable=no`。canvas に `touch-action: none`。長押しメニュー・文字選択・`gesturestart` を抑止する
+- 縦持ちは "Rotate your device" を出す。シングルでは表示中は時間を止める（`session.blocked`）。CO-OP は止められないので案内だけ出す
+- ポーズメニューに Fullscreen（使える環境だけ。iPhone の Safari には無い）。可能なら横向きに固定する
+- **バックグラウンドに回ったとき**：`visibilitychange`（hidden）でシングルは一時停止する。セーブは Unity 版と同じく Setup 中だけなので、hidden になったのが Setup 中なら保存する。Defense 中にタブを閉じられた場合の進行は残らない（Unity 版と同じ。変える場合は別途決める）。CO-OP では、スマホでアプリを切り替えると WebSocket が切れることがあり、ホスト側なら試合が終わる。P8 では再接続は作らず、仕様書に既知の制約として書く
+- チュートリアル：タッチ端末では、配置・売却・射程の 3 ページをタッチ用の文言に差し替える（英語。PC の文言はそのまま）
+- 性能：`?fps` で fps を表示する。森の縁（CPU 近似）を含む描画を、CPU を 4 倍遅くした headless Edge で測り spec.md に書く。実機の値はユーザーに依頼する
+- ポータル：`game-portal/public/index.html` の Tower Defense のカードのタグに「スマホ対応」を足す（10th のカードと同じ書き方に合わせる）
+- テスト：10th の TouchGestureTests・SafeAreaTests 相当を移し、配置（離したときに確定・2 本目の指で取り消し）・選択と SELL・ピンチの拡大率の制限・UI scale とカメラの一致を追加する
+
+#### 完了条件
+- `npm run typecheck`・`npm test`・`npm run build` が通り、`web/Docs/spec.md` にタッチとスマホの章を追加していること
+- headless Edge をスマホ相当（844×390、タッチ）にして CDP でタッチイベントを送り、シングルの 1 Wave（カード選択 → 配置 → SELL → Wave Start → 報酬選択）、ピンチ・移動、ポーズメニューと UI scale、縦持ちの案内、チュートリアルを確認する。CO-OP は PC とスマホ相当の 2 つで、承認・Transfer・能力の発動・相手カーソルを確認する。PC 側は P2〜P6 の確認をやり直して壊れていないこと
+- **実機（iOS Safari / Android Chrome）の確認はユーザーに依頼する**（このセッションでは実機を操作できない）。本番 URL（https://tower-defense.media-log-cloudflare.workers.dev）が既にあるので、デプロイすれば実機で開ける。デプロイ前に試す場合は `npm run preview -- --host` で同じ LAN から開く
+- デプロイ・ポータルの再デプロイ・コミットは、実行前にユーザーに確認する
 
 ## 5. リスクと対策
 
