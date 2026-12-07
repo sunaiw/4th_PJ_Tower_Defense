@@ -942,7 +942,9 @@ public class Tower : MonoBehaviour, IDamageable
     private void HandlePhaseChanged(GamePhase newPhase)
     {
         // Step 4-0b-3: プロキシのHPはスナップショットが正のため、ローカルでは回復しない
-        if (newPhase == GamePhase.Setup && !IsNetworkProxy)
+        // セーブ復元直後の最初のSetupでは回復しない（保存されたHPはSetup入場時の回復を適用済みのため）
+        bool isRestoredSetup = GameManager.Instance != null && GameManager.Instance.IsRestoredSetup;
+        if (newPhase == GamePhase.Setup && !IsNetworkProxy && !isRestoredSetup)
         {
             HealPartial(0.5f); // B-3: Setupフェーズで50%回復
         }

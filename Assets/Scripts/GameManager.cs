@@ -110,6 +110,10 @@ public class GameManager : SingletonBehaviour<GameManager>
     // ロード直後の最初のSetupフェーズのみ、Setup冒頭のリソース再配布（cost再計算・killCountsリセット）を
     // スキップし、保存済みの値をそのまま使う
     private bool skipNextSetupResourceReset = false;
+    // 現在のSetupフェーズが「セーブ復元直後の最初のSetup」かどうか。Tower.HandlePhaseChanged()が参照し、
+    // セーブ時点で回復済みのHPに対してSetup入場時の50%回復を二重に適用しないために使う
+    // （適用するとCONTINUEを繰り返すたびにタワーが回復してしまう）
+    public bool IsRestoredSetup { get; private set; } = false;
 
     // B-1: 敵撃破ボーナス
     // Step 4-1: プレイヤー別（ownerId 0/1）に撃破数を保持する。KillCountは既存参照互換のため両者の合計を返す
@@ -547,11 +551,13 @@ public class GameManager : SingletonBehaviour<GameManager>
                 // ロード直後の最初のSetupのみ、保存済みのcost/killCountsをそのまま使う
                 // （ApplyLoadedScalarState()で既に設定済み）
                 skipNextSetupResourceReset = false;
+                IsRestoredSetup = true;
                 maxCost = cost;
                 killBonus = 0;
             }
             else
             {
+                IsRestoredSetup = false;
                 maxCost = GetMaxCostForWave(currentWave);
                 // B-1: 前ウェーブの敵撃破数に応じたボーナスコスト (10体ごとに+1、最大+3)。ボーナスは上限をさらに超過できる
                 // Step 4-3のコスト分離までは、撃破ボーナスは従来どおり両者合計のKillCountを使う

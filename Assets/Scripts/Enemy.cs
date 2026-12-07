@@ -22,6 +22,9 @@ public class Enemy : MonoBehaviour, IDamageable
     private bool avoidThreats = true;
     public bool AvoidThreats => avoidThreats;
 
+    // DestroySelf()実行済みフラグ。Destroy(gameObject)はフレーム末まで遅延するため、その間の再撃破・再消滅を防ぐ
+    private bool isDestroyed = false;
+
     [Header("Combat Attributes")]
     [SerializeField] private float attackRange = 2.0f;
     [SerializeField] private float fireRate = 0.5f; 
@@ -585,6 +588,9 @@ public class Enemy : MonoBehaviour, IDamageable
     {
         // Step 4-0b-3: プロキシのHPはスナップショットが唯一の正。ローカルでは減らさない（Die()も呼ばれない）
         if (IsNetworkProxy) return;
+        // Destroy()はフレーム末まで遅延するため、同一フレームに後続の弾が当たってもDie()を再実行しない
+        // （撃破数・撃破ボーナスの二重加算を防ぐ）
+        if (isDestroyed) return;
 
         float finalDamage = CombatUtils.ApplyArmorReduction(damage, armor);
 
@@ -654,6 +660,10 @@ public class Enemy : MonoBehaviour, IDamageable
 
     private void DestroySelf()
     {
+        // 撃破とコア到達が同一フレームに重なった場合なども含め、消滅処理（通知・登録解除）は1回だけ行う
+        if (isDestroyed) return;
+        isDestroyed = true;
+
         // Step 4-5: シージマーカーが倒された（またはコア到達等で消滅した）際、マーク対象Outpostの
         // 追跡マーカー表示を解除する。マーク対象が既に破壊済み（fake-null）の場合は何もしない
         if (isSiegeMarker && markedOutpost != null)
