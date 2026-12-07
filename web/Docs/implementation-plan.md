@@ -2,7 +2,7 @@
 
 > 対象：Unity版（`Assets/Scripts`、約15,000行・40ファイル）を HTML/TypeScript に移植する
 > 計画：Opus ／ 実装：Sonnet（advisor に Opus）
-> 最終更新：2026-12-08（P3・P4 完了：タイトル／セーブ／ポーズ／報酬／チュートリアル／森の縁／UI テーマ、テスト 145 件）
+> 最終更新：2026-12-08（P5・P7 完了：シングルと CO-OP を 1 つの Worker で本番公開し、ポータルにカードを追加。本番で人が遊んでの確認は未実施。テスト 199 件）
 
 ## 0. 決定事項
 
@@ -12,7 +12,7 @@
 | 置き場所 | 本リポジトリの `web/`（7th_PJ_Align と同じ形） |
 | 構成 | TypeScript + Vite + Vitest + Canvas 2D。オンライン部分は Cloudflare Workers + Durable Objects（15th_PJ_Deck_Gambit と同じ構成） |
 | CO-OP | **案A：Durable Object はメッセージを中継するだけ。シミュレーションはホストのブラウザで動かす**（Unity版と同じホスト権威方式） |
-| 公開 | 単独の Worker としてデプロイし、`PJ/game-portal/public/index.html` にカードを追加する（Deck Gambit と同じ形） |
+| 公開 | 単独の Worker としてデプロイし、`PJ/game-portal/public/index.html` にカードを追加する（Deck Gambit と同じ形）。公開 URL：https://tower-defense.media-log-cloudflare.workers.dev |
 | 進め方 | まずシングルプレイのみで公開（P1〜P5）。CO-OP はそのあと（P6〜P7） |
 | 表示言語 | ゲーム内の文字は英語（Unity版と同じ） |
 | 対象環境 | PC のみ（マウス操作前提）。スマホ・タッチ操作は対象外（2026-12-07 決定） |
@@ -126,7 +126,7 @@ web/
 - 視覚フィードバック：Unity を調べた結果、タワーの向き・被弾/撃破エフェクト・弾エフェクトは存在せず、Offline 通知バナーと Outpost 破壊警告は CO-OP 専用（P6 で移植）。シングルプレイにある Offline 猶予中の点滅だけを移植した（`spec.md` 8.7）
 - 未実施：バランスの確認（Unity版と同じシードではないので、Wave ごとの到達難度を手で遊んで確かめる）。これは人が遊んで確かめる項目として残す。森の縁はシェーダーの完全再現ではなく CPU 近似。Chrome / Firefox での確認、60fps の計測、`?autotest` を使わない通しプレイ（Wave 数回分）は行っていない
 
-### P5：公開（シングルプレイ版）
+### P5：公開（シングルプレイ版）　**完了（2026-12-08）**：P6 と合わせて `npx wrangler deploy` で公開。ポータルにカード（`img/tower-defense.webp`）を追加して再デプロイ。本番で `/`・画像・`POST /api/room` が応答することを確認。人が遊んでの確認は未実施
 - `wrangler.toml`（静的アセットのみ）でデプロイ
 - `game-portal/public/index.html` にカードを追加し、サムネイル（`img/tower-defense.webp`）を用意して、ポータルを再デプロイする
 - デプロイとポータルの更新は、実行前にユーザーに確認する
@@ -141,7 +141,7 @@ web/
 - CO-OP 専用ルール：ownerId と Last Hit、Dual Supply Network（Relay Extension・Interlink・Rescue）、二層コスト・Union Power・Transfer、Sync Combo、Siege Marker、報酬の交互選択、Offline 通知、貢献表示（Unity版の CO-OP 仕様書 2〜8章）
 - テスト：ルームの進行（Cloudflare 非依存のクラスに分けてテストする。15th と同じ方法）、スナップショットの往復、ローカルの `wrangler dev` で 2 タブを使った通信確認
 
-### P7：CO-OP の公開
+### P7：CO-OP の公開　**完了（2026-12-08）**：P5 と同時に公開。本番での 2 人プレイは未確認
 - 本番デプロイ、ポータルのカードのタグに「オンライン協力」を追加
 
 ## 5. リスクと対策
