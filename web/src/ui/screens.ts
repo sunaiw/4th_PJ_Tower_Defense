@@ -1,7 +1,7 @@
 // DOM views for the non-HUD screens: title (TitleScreenManager), reward cards (RewardUI), tutorial (TutorialUI),
 // pause menu (PauseMenuUI) and game over (GameOverUI). They only read Flow / GameState and call Flow methods.
 // Layout numbers are the Unity anchoredPosition / sizeDelta values (reference 1920x1080, centre origin, y up) times --u.
-import { GamePhase, type GameState } from "../core";
+import { computeRewardChooser, GamePhase, type GameState } from "../core";
 import type { Flow } from "../flow";
 import { hudBarPx } from "../render/camera";
 import "./screens.css";
@@ -45,6 +45,12 @@ export class Screens {
   private flow: Flow;
   private getState: () => GameState;
   private onPickReward: (index: number) => void;
+  private onHoverReward: (index: number) => void;
+  private playerId: () => number;
+  private rewardHead = el("div", "reward-head");
+  private rewardContrib = el("div", "reward-contrib");
+  private rewardCards: HTMLElement[] = [];
+  private retryBtn: HTMLButtonElement;
 
   // title
   private title = el("div", "screen title");
@@ -71,10 +77,12 @@ export class Screens {
   private over = el("div", "screen gameover");
   private overSub: HTMLElement;
 
-  constructor(parent: HTMLElement, flow: Flow, getState: () => GameState, handlers: { onPickReward(index: number): void }) {
+  constructor(parent: HTMLElement, flow: Flow, getState: () => GameState, handlers: { onPickReward(index: number): void; onHoverReward(index: number): void; playerId(): number }) {
     this.flow = flow;
     this.getState = getState;
     this.onPickReward = handlers.onPickReward;
+    this.onHoverReward = handlers.onHoverReward;
+    this.playerId = handlers.playerId;
     this.root.id = "screens";
     parent.appendChild(this.root);
 
@@ -98,8 +106,10 @@ export class Screens {
     this.continueBtn.id = "btn-continue";
     const start = button("START", 0, -80, 320, 90, 36, () => flow.clickStart());
     start.id = "btn-start";
-    this.titleStatus = text("status warn", "", 0, -190, 900, 40, 24);
-    this.title.append(bg, logo, divider, this.continueBtn, start, this.titleStatus);
+    const coopBtn = button("CO-OP", 0, -220, 320, 90, 36, () => flow.openLobby());
+    coopBtn.id = "btn-coop";
+    this.titleStatus = text("status warn", "", 0, -330, 900, 40, 24);
+    this.title.append(bg, logo, divider, this.continueBtn, start, coopBtn, this.titleStatus);
 
     // overwrite confirm (TitleScreenManager.CreateConfirmOverlay)
     const msg = text("white", "Starting a new game will overwrite your saved game.\nContinue?", 0, 80, 900, 160, 32);
@@ -139,6 +149,7 @@ export class Screens {
     this.overSub = text("white", "", 0, -10, 800, 50, 28);
     const retry = button("RETRY", -180, -100, 280, 80, 32, () => flow.retry());
     retry.id = "btn-retry";
+    this.retryBtn = retry;
     const toTitle = button("TITLE", 180, -100, 280, 80, 32, () => flow.gameOverTitle());
     toTitle.id = "btn-over-title";
     this.over.append(dim2, text("red", "GAME OVER", 0, 80, 1200, 160, 110), this.overSub, retry, toTitle);
@@ -172,11 +183,12 @@ export class Screens {
       this.titleStatus.textContent = f.status;
     }
 
-    const inGame = !onTitle;
+    const inGame = f.screen === "game";
     const over = inGame && state.phase === GamePhase.GameOver;
     this.over.hidden = !over;
     if (over) this.overSub.textContent = `Reached Wave ${state.wave}`;
 
+    this.retryBtn.hidden = f.coop;
     this.pause.hidden = !(inGame && f.pauseOpen && !over);
     if (!this.pause.hidden) this.updatePause(nowSec);
 
@@ -193,9 +205,11 @@ export class Screens {
   private updatePause(nowSec: number): void {
     const f = this.flow;
     const allowed = f.canSave();
+    const coop = f.coop;
+    this.pauseSave.hidden = coop; // CO-OP: saves are disabled
     this.pauseSave.disabled = !allowed;
-    this.pauseSaveTitle.textContent = allowed ? "SAVE & TITLE" : "TITLE";
-    this.pauseHint.textContent = allowed ? "" : "Save is available during the Setup phase.";
+    this.pauseSaveTitle.textContent = coop ? "LEAVE MATCH" : allowed ? "SAVE & TITLE" : "TITLE";
+    this.pauseHint.textContent = coop ? "The match keeps running while this menu is open." : allowed ? "" : "Save is available during the Setup phase.";
     if (f.statusSeq !== this.statusSeen) {
       this.statusSeen = f.statusSeq;
       this.statusUntil = nowSec + STATUS_SECONDS;
@@ -209,24 +223,48 @@ export class Screens {
     const show = inGame && state.phase === GamePhase.Reward && state.rewardOffer !== null;
     const key = show ? `${state.rewardOffer!.wave}:${state.rewardOffer!.offers.map((o) => o.type).join(",")}` : "";
     this.reward.hidden = !show;
-    if (key === this.rewardKey) return;
-    this.rewardKey = key;
-    this.reward.replaceChildren();
+    if (key !== this.rewardKey) {
+      this.rewardKey = key;
+      this.reward.replaceChildren();
+      this.rewardCards = [];
+      if (!show) return;
+      const pick = this.onPickReward;
+      const xs = [-600, 0, 600];
+      this.reward.append(this.rewardHead, this.rewardContrib);
+      state.rewardOffer!.offers.forEach((o, i) => {
+        const b = el("button", "reward-card abs");
+        at(b, xs[i] ?? 0, 0, 320, 320);
+        const t = el("span", "t");
+        t.textContent = o.title;
+        const d = el("span", "d");
+        d.textContent = o.description;
+        const k = el("span", "k");
+        k.textContent = `[${i + 1}]`;
+        b.append(t, d, k);
+        b.addEventListener("click", () => pick(i));
+        b.addEventListener("mouseenter", () => this.onHoverReward(i));
+        b.addEventListener("mouseleave", () => this.onHoverReward(-1));
+        this.reward.appendChild(b);
+        this.rewardCards.push(b);
+      });
+    }
     if (!show) return;
-    const pick = this.onPickReward;
-    const xs = [-600, 0, 600];
-    state.rewardOffer!.offers.forEach((o, i) => {
-      const b = el("button", "reward-card abs");
-      at(b, xs[i] ?? 0, 0, 320, 320);
-      const t = el("span", "t");
-      t.textContent = o.title;
-      const d = el("span", "d");
-      d.textContent = o.description;
-      const k = el("span", "k");
-      k.textContent = `[${i + 1}]`;
-      b.append(t, d, k);
-      b.addEventListener("click", () => pick(i));
-      this.reward.appendChild(b);
+    const coop = state.isCoop;
+    this.rewardHead.hidden = !coop;
+    this.rewardContrib.hidden = !coop;
+    if (!coop) return;
+    const chooser = computeRewardChooser(state.rewardOffer!.wave);
+    const mine = chooser === this.playerId();
+    const name = chooser === 0 ? "PLAYER 1 (BLUE)" : "PLAYER 2 (ORANGE)";
+    this.rewardHead.textContent = mine ? "YOUR PICK" : `${name} IS CHOOSING...`;
+    this.rewardHead.classList.toggle("mine", mine);
+    const hover = state.coop.rewardHover;
+    this.rewardCards.forEach((b, i) => {
+      (b as HTMLButtonElement).disabled = !mine;
+      b.classList.toggle("hover", i === hover);
     });
+    const c = state.coop;
+    const row = (p: number): string => `P${p + 1}  Kills ${state.killCounts[p] ?? 0}  Damage ${Math.round(c.damageDealt[p] ?? 0)}  Rescues ${c.rescues[p] ?? 0}`;
+    this.rewardContrib.textContent = `WAVE ${state.rewardOffer!.wave} CONTRIBUTION   ${row(0)}   |   ${row(1)}`;
   }
 }

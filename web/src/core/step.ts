@@ -2,6 +2,7 @@
 // Setup --startWave--> Defense --(spawning done && no enemies)--> Reward --pickReward--> Setup (wave+1) ... GameOver
 import { KILL_BONUS_DIVISOR, KILL_BONUS_MAX } from "./data";
 import { updateAbilities } from "./abilities";
+import { refillCoopResources, updateCoop } from "./coop";
 import { updateBullets } from "./combat";
 import { updateEnemies } from "./enemies";
 import { buildInitialMap, expandMap } from "./map";
@@ -33,8 +34,9 @@ export function enterSetup(state: GameState, skipResourceReset: boolean): void {
   if (!skipResourceReset) {
     const maxCost = getMaxCostForWave(state.wave);
     const killBonus = Math.min(Math.floor(totalKills(state) / KILL_BONUS_DIVISOR), KILL_BONUS_MAX);
-    state.cost = maxCost + killBonus;
-    state.killCounts = [0, 0]; // TODO(P6): CO-OP personal costs / Union Power / Transfer
+    state.cost = state.isCoop ? 0 : maxCost + killBonus; // CO-OP uses the two-layer pools instead of the single cost
+    if (state.isCoop) refillCoopResources(state); // reads the previous wave's per-player kills, so before the reset below
+    state.killCounts = [0, 0];
     state.placedCounts = TOWER_TYPES.map(() => 0);
     healAllTowersPartial(state);
   }
@@ -43,6 +45,7 @@ export function enterSetup(state: GameState, skipResourceReset: boolean): void {
 
 /** GameManager.StartDefensePhase + EnemySpawner.StartWave */
 export function beginDefense(state: GameState): void {
+  state.coop.unionPending = null; // a pending Union request is cancelled when Setup ends
   state.phase = GamePhase.Defense;
   emit(state, { type: "phaseChanged", phase: GamePhase.Defense, wave: state.wave });
   startWave(state, state.wave);
@@ -74,6 +77,7 @@ export function step(state: GameState, dt: number = FIXED_DT): void {
   state.time += dt;
 
   updateAbilities(state, dt);
+  updateCoop(state, dt);
   updateSpawner(state, dt);
   updateTowers(state, dt);
   updateEnemies(state, dt);

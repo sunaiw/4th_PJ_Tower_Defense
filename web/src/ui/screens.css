@@ -112,3 +112,10 @@ html.sprites #screens .ui-btn:disabled { opacity: 1; color: rgba(255, 255, 255, 
   height: calc(44px * var(--u));
   font-size: calc(20px * var(--u));
 }
+
+/* CO-OP reward additions */
+#screens .reward-head { position: absolute; left: 0; right: 0; top: 14%; text-align: center; font-size: calc(54px * var(--u)); color: rgb(255, 191, 102); font-weight: bold; }
+#screens .reward-head.mine { color: rgb(102, 255, 128); }
+#screens .reward-contrib { position: absolute; left: 0; right: 0; bottom: 12%; text-align: center; font-size: calc(22px * var(--u)); color: #c9d6ea; white-space: pre; }
+#screens .reward-card.hover { background: rgb(120, 150, 200); border-color: #ffd673; }
+#screens .reward-card:disabled { cursor: default; }

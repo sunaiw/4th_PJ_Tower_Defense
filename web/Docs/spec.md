@@ -328,3 +328,68 @@ Unity の `Tower.cs` / `Enemy.cs` / `Bullet.cs` / `HUDManager.cs` を調べた�
 - 倍速・PAUSE ボタンは Unity では `Time.timeScale` を使う。ブラウザ版は `session.paused` とモーダル用の `session.blocked` を分けている。
 - 報酬の暗転・カードの位置は Unity のシーン値、文字サイズは近似。タイトルロゴの金縁取りは CSS の `-webkit-text-stroke` による近似（Unity は TMP のアウトライン／アンダーレイ）。
 - P3・P4 のテスト 45 件：`tests/save-storage.test.ts`（9：ストレージ往復・壊れたデータ・例外を投げるストレージ・構造的に壊れたセーブの拒否）、`tests/screen-flow.test.ts`（20：タイトル → ゲーム、上書き確認、CONTINUE、セーブ往復、ポーズ、ゲームオーバー、`skipTutorial`、ブロック）、`tests/tutorial.test.ts`（8）、`tests/forest.test.ts`（8）。合計 145 件。
+
+## 9. CO-OP（P6：`worker/` `src/shared/` `src/net/` `src/core/coop.ts`）
+
+Unity の CO-OP（Step 4-x、`Docs/CO-OP仕様書`）を、**案A（ホスト権威）**で移植した。Durable Object（DO）は 2 席のあいだでメッセージを中継するだけで、ゲームの中身は持たない。ホストのブラウザが core を動かし、クライアントは受け取った状態を描画する。ルームコードで入室する（マッチメイキングなし）。PC 専用。
+
+### 9.1 構成
+
+| 場所 | 内容 |
+|---|---|
+| `worker/room.ts` | ルームの状態機械（席 2・入室・退室・中継先・期限切れ）。Cloudflare 非依存で単体テストする |
+| `worker/gameRoom.ts` | DO（WebSocket Hibernation）。席は `serializeAttachment` に持つ。フレームは中身を見ずに相手席へ転送する。ストレージへの書き込みは入室・退室・アラームのみ（フレームごとには書かない） |
+| `worker/index.ts` | `POST /api/room` でコードを予約、`/api/room/:code` の WebSocket を DO へ、それ以外は静的アセット（`run_worker_first = ["/api/*"]`） |
+| `src/shared/protocol.ts` | ブラウザと Worker が共有するメッセージ型・検証（`PROTOCOL_VERSION = 1`） |
+| `src/net/` | `snapshot.ts`（全状態のスナップショットの作成と適用）、`host.ts`、`client.ts`（補間・見た目だけの弾）、`connection.ts`（WebSocket・心拍）、`coop.ts`（ロビーから対戦までの進行 `CoopManager`） |
+| `src/core/coop.ts` | CO-OP 専用ルール（二層コスト・Union Power・Transfer・承認・Offline 集約） |
+| `src/ui/lobby.ts` `coopHud.ts` | ロビー画面、CO-OP の HUD |
+
+### 9.2 プロトコル（`src/shared/protocol.ts`）
+
+- DO → 席：`seat`（席番号・相手の有無・バージョン）、`peer`（相手の接続/切断）、`error`（`room_full` など）。
+- 席 ↔ 席（DO は中身を見ずに転送）：`lobby`（ロードアウトと ready）、`start`（シード・両者のロードアウト）、`cmd`（クライアント → ホストの Command、`id` 付き）、`res`（承認/拒否とメッセージ）、`snap`（10Hz の全状態 + 発砲イベント + 一回限りのイベント）、`cur`（クライアントのカーソル）、`bye`。
+- Command は `isValidCommand` で形を検証する。1 フレームの上限は 128 KiB（超過は拒否）。心拍は文字列 `ping` / `pong`（DO を起こさずに自動応答）。
+- ホストのカーソルはスナップショットに載せる。クライアントのカーソルは動いたときだけ 10Hz 以下で送り、動かなくても 0.5 秒おきに送る。
+- 報酬のホバー共有は `hoverReward` Command（選ぶ側だけが有効）。
+
+### 9.3 ホストとクライアント
+
+- ホスト：`Session` の role が `host`。クライアントの `cmd` を `applyRemote(cmd, 1)` で適用し、結果を `res` で返す。`startWave` / `setLoadout` はホストのみ。100ms ごとにスナップショットを送る。
+- クライアント：role が `client`。core を**一度も進めない**。Command は `sendCommand` でホストへ送り、結果は `res` で返ってくる。スナップショットを適用し、敵は「前の位置 → 新しい位置」を 1 スナップショット間隔で線形補間する。弾は発砲イベントから見た目だけを生成する（ダメージなし。タワー → 敵の弾のみ）。供給ネットワークと `expandMap` はクライアント側で再計算する。
+- 切断：どちらが切れても対戦は終了し、相手に English のメッセージを出す（途中再接続はしない。Unity と同じ）。ホストが抜けるとルームは閉じ、クライアントが抜けると席 1 が空く（ロビー中のみ意味がある）。
+- 3 人目は `room_full` で拒否。
+
+### 9.4 移植した CO-OP ルール（`tests/coop.test.ts` 37 件）
+
+ownerId と Last Hit（撃破者に kills が付く）／売却は自分のタワーのみ・返金は持ち主のプールへ／Dual Supply（持ち主ごとの BFS、Relay Extension でホップ上限 2 → 3、Interlink は射撃間隔 ×1.2 を Overcharge より前に適用、Rescue）／二層コスト（Personal は Normal・Tank・Outpost、Union Power は Healer・Splash・Frost。Wave ごとの上限と撃破ボーナスの補充）／Union の承認（相手が F で承認・G で拒否、10 秒で失効、Setup 終了で取消）／Transfer（T、Wave ごとの回数制限）／Operator Ability 4 種とロードアウト／Sync Combo（2 秒窓・半径 3・同種 > Shatter > Focus Fire > Reinforce、両者のクールダウン −20%）／CO-OP のスポナー確率と壁テーブル／Siege Marker（Wave 6 以降、Buster 抽選に外れたあとに 6%）／Offline の猶予 5 秒と通知の集約（0.5 秒窓）／報酬の交互選択（奇数 Wave はプレイヤー 1、偶数はプレイヤー 2）とホバー共有／貢献表示（Kills・Damage・Rescues）。
+
+### 9.5 UI
+
+- タイトルに CO-OP ボタン → ロビー（CREATE ROOM でコードを表示、JOIN ROOM でコード入力、席と相手の状態、能力 2 つを選ぶロードアウト、クライアントは READY、ホストは START）。
+- CO-OP の HUD：自分の色・Personal・Union・相手の Personal・Transfer 残り、能力バー（`[1] NAME cd` / `SYNC COMBO READY!`）、Union 承認のバナー、イベントバナー（OUTPOST DOWN・SIEGE INBOUND・TOWERS OFFLINE・SYNC COMBO）。タワーは持ち主の色（Blue / Orange）の枠、Interlink は脈動リング、相手のカーソルを矢印で表示。クライアントには Wave Start・速度・PAUSE を出さない。
+- 操作：F 承認、G 拒否、T Transfer、Defense 中の 1 / 2 で能力（カーソル位置が対象）、報酬は 1〜3 または クリック。CO-OP 中は F の速度切替を無効にする（ボタンのみ）。
+- 報酬画面：「YOUR PICK」または「PLAYER n (COLOR) IS CHOOSING...」、選ぶ側以外のカードは無効、ホバーを相手にも表示、Wave の貢献表示。
+- ポーズ：SAVE を出さず「LEAVE MATCH」。CO-OP ではシミュレーションを止めない。ゲームオーバーは RETRY なし。セーブ・チュートリアルは無効。
+
+### 9.6 Unity との差・判断
+
+- IP 接続 → ルームコード。
+- コマンドの結果は個別のトーストイベントではなく `res` に載せる。
+- Union の承認時に配置を再検証する（承認までの間にセルが埋まった場合の扱いが Unity は曖昧）。
+- Rescue の判定は次フレームではなく同期的に行う。
+- 切断で必ず終了するので、報酬の選択者のフォールバックは不要。
+- ホストが PAUSE / 倍速を押すと両者が止まる／変わる。ポーズメニューを開いてもシミュレーションは止まらない。
+- 弾の見た目はタワー → 敵のみ同期する。
+- DO のアイドル期限：ソケットが無いまま 10 分で閉鎖、最大寿命 3 時間。
+
+### 9.7 通信量と DO のリクエスト数の見積もり
+
+- スナップショット 1 件：Wave 16 相当（タワー 45・敵 60）で **3,386 バイト**、発砲 20 件を足して 3,725 バイト（`tests/net.test.ts` で計測、128 KiB の上限の 3%）。10Hz で約 34 KB/s。
+- DO のリクエスト：受信した WebSocket メッセージ 20 通が 1 リクエストと数えられる。ホスト 10 通/秒 + クライアント最大 10 通/秒 → 1 ルーム 1 時間で約 1,800〜3,600 リクエスト。無料枠（1 日 10 万）で 1 日あたり約 28〜55 ルーム時間。DO の稼働時間（GB 秒）は実測していない。
+
+### 9.8 検証
+
+- 自動テスト：`tests/coop.test.ts`（ルール）、`tests/room.test.ts`（ルーム状態機械）、`tests/net.test.ts`（プロトコル検証・スナップショット往復とサイズ・偽ソケットの 2 者ループバック：入室、READY、START、クライアントの配置がホストに反映され戻る、クライアントは core を進めない、ホスト専用 Command の拒否、切断、3 人目の拒否）。
+- 実機：ローカルの `wrangler dev`（ログイン不要）を、別プロファイルのヘッドレス Edge 2 つで操作した。結果は `implementation-plan.md` の P6 に記載。
+- 未確認：本番の Cloudflare 上の動作、Chrome / Firefox、実際の遅延のある回線、長時間プレイ、DO の課金実測。

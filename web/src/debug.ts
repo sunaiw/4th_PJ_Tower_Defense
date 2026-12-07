@@ -18,11 +18,12 @@ import type { Flow } from "./flow";
 import type { InputController } from "./input/controller";
 import type { Session } from "./session";
 
-export function runAutotest(session: Session, input: InputController, flow: Flow): void {
+export function runAutotest(session: Session, input: InputController, flow: Flow, extra: Record<string, unknown> = {}): void {
   const q = new URLSearchParams(window.location.search);
   const mode = q.get("autotest");
   if (mode === null) return;
-  (window as unknown as { __td: unknown }).__td = { session, input, flow };
+  (window as unknown as { __td: unknown }).__td = { session, input, flow, ...extra };
+  if (mode === "coop") return; // ?autotest=coop: only exposes window.__td (coop, session, flow) for a CDP driver
   if (mode !== "title" && q.get("continue") !== "1") {
     flow.debugStart(q.get("tutorial") !== "1");
     const place = (towerType: TowerType, x: number, y: number): void => {

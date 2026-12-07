@@ -5,6 +5,7 @@ import {
   RewardType,
   TOWER_STATS,
   TowerType,
+  canAffordPlacement,
   getDefinition,
   getPlacementCost,
   getPlacementRejectionReason,
@@ -36,6 +37,6 @@ export function getPlacementPreview(state: GameState, type: TowerType, cell: Cel
   const def = getDefinition(type);
   const allowedNow = isPlacementAllowedInCurrentPhase(state, type) && !!def && state.wave >= def.unlockWave;
   const reason = allowedNow ? getPlacementRejectionReason(state, type, cell, ownerId) : "Placement not allowed now";
-  const affordable = state.cost >= getPlacementCost(type);
+  const affordable = canAffordPlacement(state, type, ownerId, getPlacementCost(type));
   return { cell, type, valid: reason === null && affordable, affordable, reason, range: previewRange(state, type) };
 }

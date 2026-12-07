@@ -11,7 +11,10 @@ import {
   TOWER_STATS,
   ABILITY_EFFECTS,
   COOP_OFFLINE_GRACE_SECONDS,
+  COOP_INTERLINK_FIRE_RATE_MULTIPLIER,
+  COMBO,
 } from "./data";
+import { addPersonalCost, addUnionPower, isUnionPoolType, reportTowerOffline, spendPersonalCost, startUnionRequest } from "./coop";
 import { applyArmorReduction, emptyEffects, findNearestInRange, spawnBullet } from "./combat";
 import { notifyEnemiesToRecalculatePath } from "./enemies";
 import { canPlaceTower, getActiveSpawners, setTowerOccupant } from "./map";
@@ -91,9 +94,10 @@ export function recomputeTowerStats(state: GameState, t: TowerState): void {
         )
       : 0;
 
-  // TODO(P6): CO-OP Interlink (x1.2 fire rate when supplied by both players' networks)
+  // CO-OP Interlink (x1.2 fire rate when supplied by both players' networks), applied before Overcharge
+  if (t.interlinked) t.fireRate *= COOP_INTERLINK_FIRE_RATE_MULTIPLIER;
   if (t.overchargeTimer > 0) t.fireRate *= ABILITY_EFFECTS.overchargeFireRateMultiplier;
-  if (t.reinforceArmorTimer > 0) t.armor = clampArmor(t.armor + 20); // COMBO.reinforceArmorBonusPoints (Sync Combo = P6)
+  if (t.reinforceArmorTimer > 0) t.armor = clampArmor(t.armor + COMBO.reinforceArmorBonusPoints);
 }
 
 const clampArmor = (v: number): number => Math.min(Math.max(v, 0), MAX_ARMOR);
@@ -141,6 +145,7 @@ export function createTower(state: GameState, type: TowerType, cell: Cell, owner
     healReceivedInWindow: 0,
     requiresSupply: false,
     isOffline: false,
+    interlinked: false,
     offlineGraceTimer: -1,
     overchargeTimer: 0,
     reinforceArmorTimer: 0,
@@ -154,6 +159,10 @@ export function createTower(state: GameState, type: TowerType, cell: Cell, owner
 }
 
 /** TowerManager.SpawnTower (after cost has been paid). */
+export function spawnTowerAs(state: GameState, type: TowerType, cell: Cell, ownerId: number): TowerState {
+  return spawnTower(state, type, cell, ownerId);
+}
+
 function spawnTower(state: GameState, type: TowerType, cell: Cell, ownerId: number): TowerState {
   const tower = createTower(state, type, cell, ownerId);
   if (type === TowerType.Barricade) {
@@ -196,6 +205,7 @@ function destroyTower(state: GameState, t: TowerState): void {
   if (t.dead) return;
   setTowerOccupant(state.map, t.cell, false);
   emit(state, { type: "towerDestroyed", towerId: t.id, towerType: t.type, cell: { x: t.cell.x, y: t.cell.y }, ownerId: t.ownerId });
+  if (state.isCoop && t.type === TowerType.Barricade) emit(state, { type: "outpostDown", ownerId: t.ownerId }); // HUDManager.ShowOutpostDownWarning
   // Unity: Destroy() is deferred, so the dying tower is still in the list (counted as a threat) during the re-path.
   notifyEnemiesToRecalculatePath(state);
   unregisterTower(state, t);
@@ -244,6 +254,25 @@ export function applyOvercharge(state: GameState, t: TowerState, duration: numbe
   const wasActive = t.overchargeTimer > 0;
   t.overchargeTimer = Math.max(t.overchargeTimer, duration);
   if (!wasActive) recomputeTowerStats(state, t);
+}
+
+/** Tower.ApplyReinforce (Sync Combo: armor +20 points for the duration; longer wins) */
+export function applyReinforce(state: GameState, t: TowerState, duration: number): void {
+  if (t.type === TowerType.Barricade) return;
+  const wasActive = t.reinforceArmorTimer > 0;
+  t.reinforceArmorTimer = Math.max(t.reinforceArmorTimer, duration);
+  if (!wasActive) recomputeTowerStats(state, t);
+}
+
+/** Tower.HealFull */
+export function healTowerFull(t: TowerState): void {
+  if (t.type === TowerType.Barricade) return;
+  t.currentHp = t.maxHp;
+}
+
+/** Tower.ResetOfflineGraceTimer: a running countdown restarts from full on the next update. */
+export function resetOfflineGraceTimer(t: TowerState): void {
+  if (t.offlineGraceTimer >= 0) t.offlineGraceTimer = -1;
 }
 
 /** Tower.HandlePhaseChanged(Setup): HealPartial(0.5) for every tower including Outposts. */
@@ -358,6 +387,7 @@ function updateSupplyConnectionState(state: GameState, t: TowerState, dt: number
     if (t.offlineGraceTimer <= 0) {
       t.isOffline = true;
       t.offlineGraceTimer = -1;
+      if (state.isCoop && t.type !== TowerType.Barricade) reportTowerOffline(state, t.ownerId); // Step 4-9
     }
   }
   if (wasOffline !== t.isOffline) {
@@ -429,7 +459,10 @@ export function tryPlaceTower(state: GameState, type: TowerType, c: Cell, reques
   }
   if (state.wave < def.unlockWave) return fail(`Cannot place ${TOWER_ENUM_NAMES[type]} before Wave ${def.unlockWave}!`);
 
-  // TODO(P6): CO-OP: pending union request block ("A union request is already pending") and Union Power pool
+  if (state.isCoop && state.coop.unionPending) {
+    emit(state, { type: "toast", message: "A union request is already pending", ownerId: requesterId });
+    return fail("A union request is already pending");
+  }
 
   const reason = getPlacementRejectionReason(state, type, c, requesterId);
   if (reason !== null) {
@@ -439,7 +472,25 @@ export function tryPlaceTower(state: GameState, type: TowerType, c: Cell, reques
   if (!canPlaceMoreInCurrentSetup(state, type)) {
     return fail(`Placement limit (${def.maxPerSetup}) reached for ${TOWER_ENUM_NAMES[type]} in this setup phase!`);
   }
-  // TODO(P6): CO-OP: per-player Personal Cost (SpendPersonalCost)
+  if (state.isCoop) {
+    if (isUnionPoolType(type)) {
+      // Union Power layer: not spent now; the partner has to approve (respondUnion), then the tower is created.
+      if (state.coop.unionPower < def.cost) return fail("Not enough Union Power");
+      startUnionRequest(state, type, requesterId, c, def.cost);
+      return ok;
+    }
+    if (!spendPersonalCost(state, requesterId, def.cost)) return fail("Not enough cost to place this item!");
+    // Step 4-10 Rescue: an Outpost placed during Defense that reconnects the partner's unsupplied towers counts once.
+    const rescuable =
+      type === TowerType.Barricade && state.phase === GamePhase.Defense
+        ? state.towers.filter((t) => !t.dead && t.type !== TowerType.Barricade && t.ownerId !== requesterId && t.requiresSupply && !isTowerSupplied(state, t))
+        : [];
+    spawnTower(state, type, c, requesterId);
+    if (rescuable.length > 0 && rescuable.some((t) => !t.dead && isTowerSupplied(state, t))) {
+      state.coop.rescues[requesterId === 1 ? 1 : 0]++;
+    }
+    return ok;
+  }
   if (!spendCost(state, def.cost)) return fail("Not enough cost to place this item!");
   spawnTower(state, type, c, requesterId);
   return ok;
@@ -457,7 +508,11 @@ export function trySellTower(state: GameState, towerId: number, requesterId: num
   if (!(t.type === TowerType.Barricade || t.placedWave === state.wave)) {
     return fail("Cannot refund tower placed in previous waves.");
   }
-  addCost(state, t.buildCost);
+  if (state.isCoop) {
+    // Tower.TryRefundAndDestroy: Personal types refund to the owner, Union types to the shared pool
+    if (isUnionPoolType(t.type)) addUnionPower(state, t.buildCost);
+    else addPersonalCost(state, t.ownerId, t.buildCost);
+  } else addCost(state, t.buildCost);
   setTowerOccupant(state.map, t.cell, false);
   unregisterTower(state, t);
   notifyEnemiesToRecalculatePath(state);

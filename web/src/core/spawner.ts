@@ -3,6 +3,7 @@ import {
   BARRICADE_BUSTER_SPAWN_RATE,
   BARRICADE_BUSTER_UNLOCK_WAVE,
   BOSS,
+  COOP_SPAWN,
   BOSS_WAVE_ENEMY_COUNT,
   ENEMIES_PER_WAVE,
   SPAWN_BANDS_DESC,
@@ -53,9 +54,12 @@ function spawnOne(state: GameState): void {
     spawnEnemy(state, EnemyKind.Boss, cell, wave);
     return;
   }
-  const isBuster = wave >= BARRICADE_BUSTER_UNLOCK_WAVE && rngNext(state) < BARRICADE_BUSTER_SPAWN_RATE; // CO-OP rate: TODO(P6)
-  // TODO(P6): CO-OP SiegeMarker roll (only when isCoop && wave >= 6)
-  const kind = isBuster ? EnemyKind.BarricadeBuster : selectRegularEnemyKind(state, wave);
+  // EffectiveBarricadeBusterSpawnRate: 8% single player, 12% CO-OP
+  const busterRate = state.isCoop ? COOP_SPAWN.barricadeBusterSpawnRate : BARRICADE_BUSTER_SPAWN_RATE;
+  const isBuster = wave >= BARRICADE_BUSTER_UNLOCK_WAVE && rngNext(state) < busterRate;
+  // CO-OP only: Siege Marker roll after a failed Buster roll (no RNG draw at all in single player)
+  const isSiege = !isBuster && state.isCoop && wave >= COOP_SPAWN.siegeMarkerUnlockWave && rngNext(state) < COOP_SPAWN.siegeMarkerSpawnRate;
+  const kind = isBuster ? EnemyKind.BarricadeBuster : isSiege ? EnemyKind.SiegeMarker : selectRegularEnemyKind(state, wave);
   spawnEnemy(state, kind, cell, wave);
 }
 
@@ -68,7 +72,7 @@ export function updateSpawner(state: GameState, dt: number): void {
     if (sp.remaining > 0) {
       spawnOne(state);
       sp.remaining--;
-      sp.timer += SPAWN_INTERVAL_SECONDS; // TODO(P6): CO-OP interval 0.7
+      sp.timer += state.isCoop ? COOP_SPAWN.spawnIntervalSeconds : SPAWN_INTERVAL_SECONDS; // EffectiveSpawnInterval
     } else {
       sp.active = false; // isSpawning = false
     }

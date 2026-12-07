@@ -14,7 +14,7 @@ import type { Session } from "./session";
 import { Tutorial } from "./tutorial";
 import type { SaveStore } from "./ui/saveStorage";
 
-export type Screen = "title" | "game";
+export type Screen = "title" | "game" | "lobby";
 
 export interface FlowDeps {
   session: Session;
@@ -54,6 +54,8 @@ export class Flow {
   /** START pressed while a save exists: "overwrite?" confirm is open */
   confirmOverwrite = false;
   pauseOpen = false;
+  /** CO-OP match in progress: no saves, no tutorial, the pause menu does not freeze the (shared) simulation */
+  coop = false;
   /** TutorialUI.SkipTutorial: set before entering a game, consumed by Tutorial.begin */
   skipTutorial = false;
   readonly tutorial = new Tutorial();
@@ -63,6 +65,8 @@ export class Flow {
 
   /** called whenever a game is entered (new / continue / retry), e.g. to clear the input selection */
   onEnterGame: (() => void) | null = null;
+  /** called whenever the title is shown again (e.g. to leave a CO-OP room) */
+  onToTitle: (() => void) | null = null;
 
   private session: Session;
   private store: SaveStore;
@@ -83,6 +87,11 @@ export class Flow {
     return this.screen !== "game" || this.pauseOpen || this.tutorial.active;
   }
 
+  /** The simulation is frozen (CO-OP: the pause menu only blocks the local input; the partner keeps playing). */
+  private get simBlocked(): boolean {
+    return this.screen !== "game" || (this.pauseOpen && !this.coop) || this.tutorial.active;
+  }
+
   get isGameOver(): boolean {
     return this.session.state.phase === GamePhase.GameOver;
   }
@@ -93,7 +102,7 @@ export class Flow {
 
   /** PauseMenuUI.IsSaveAllowed (single player: Setup phase only) */
   canSave(): boolean {
-    return this.screen === "game" && this.session.state.phase === GamePhase.Setup;
+    return !this.coop && this.screen === "game" && this.session.state.phase === GamePhase.Setup;
   }
 
   /** PauseMenuUI.CanOpen: not on the title, not at Game Over, not while the tutorial is up. */
@@ -103,7 +112,7 @@ export class Flow {
 
   // ------------------------------------------------------------ events
   private onGameEvent(e: GameEvent): void {
-    if (this.screen !== "game") return;
+    if (this.screen !== "game" || this.coop) return; // CO-OP: saves are disabled (as in Unity)
     if (e.type === "phaseChanged") {
       if (e.phase === GamePhase.Setup) this.store.save(captureSave(this.session.state, this.now())); // GameLoopCoroutine autosave
       this.tutorial.onPhaseChanged(e.phase, e.wave);
@@ -116,7 +125,7 @@ export class Flow {
   }
 
   private syncBlocked(): void {
-    this.session.blocked = this.blocking;
+    this.session.blocked = this.simBlocked;
   }
 
   private setStatus(s: string): void {
@@ -166,6 +175,11 @@ export class Flow {
   }
 
   private enterGame(state: GameState | null): void {
+    this.coop = false;
+    this.session.role = "single";
+    this.session.playerId = 0;
+    this.session.sendCommand = null;
+    this.session.mirrorTick = null;
     this.confirmOverwrite = false;
     this.pauseOpen = false;
     this.screen = "game";
@@ -175,6 +189,33 @@ export class Flow {
     // the first Setup event was delivered inside setState (autosave); now start the tutorial for the current state
     this.tutorial.begin(this.session.state, this.skipTutorial);
     this.skipTutorial = false;
+    this.syncBlocked();
+    this.onEnterGame?.();
+  }
+
+  /** TitleScreen CO-OP button: opens the lobby (the connection itself is CoopManager's). */
+  openLobby(): void {
+    if (this.screen !== "title") return;
+    this.confirmOverwrite = false;
+    this.status = "";
+    this.screen = "lobby";
+    this.syncBlocked();
+  }
+
+  /** Lobby BACK / match end: back to the title. */
+  closeLobby(): void {
+    this.toTitle();
+  }
+
+  /** The CO-OP match starts (the role / playerId were set by CoopManager): no tutorial, no saves, the existing save is untouched. */
+  enterCoopGame(state: GameState): void {
+    this.coop = true;
+    this.confirmOverwrite = false;
+    this.pauseOpen = false;
+    this.screen = "game";
+    this.status = "";
+    this.session.setState(state);
+    this.tutorial.begin(this.session.state, true);
     this.syncBlocked();
     this.onEnterGame?.();
   }
@@ -216,7 +257,7 @@ export class Flow {
   // ------------------------------------------------------------ game over
   /** GameOverUI.OnRetryClicked: new game, no tutorial. The save was deleted at Game Over; the new Setup autosaves. */
   retry(): void {
-    if (!this.isGameOver) return;
+    if (!this.isGameOver || this.coop) return;
     this.skipTutorial = true;
     this.enterGame(null);
   }
@@ -228,6 +269,8 @@ export class Flow {
   }
 
   private toTitle(): void {
+    this.coop = false;
+    this.onToTitle?.();
     this.skipTutorial = false; // starting again from the title shows the tutorial
     this.pauseOpen = false;
     this.confirmOverwrite = false;

@@ -52,7 +52,18 @@ export interface RenderView {
   preview: PlacementPreview | null;
   /** towers whose range ring was toggled on by clicking */
   rangeTowerIds: ReadonlySet<number>;
+  /** CO-OP: local player id (supply overlay / affordability), partner cursor in world units, wall clock for blinking */
+  playerId?: number;
+  partnerCursor?: { x: number; y: number } | null;
+  nowMs?: number;
 }
+
+/** CO-OP owner colours (CoopManager player colours): Blue / Orange */
+const OWNER_RGB: readonly Rgb[] = [
+  [77, 153, 255],
+  [255, 153, 51],
+];
+const OWNER_CSS = ["#4d99ff", "#ff9933"] as const;
 
 type Rgb = readonly [number, number, number];
 const GREEN: Rgb = [51, 255, 77];
@@ -295,11 +306,20 @@ export class Renderer {
     );
 
     // supply zone overlay while a (non-Outpost) card is selected: ring around every relay-capable tower
+    const me = view.playerId ?? 0;
+    const nowMs = view.nowMs ?? 0;
     const placing = view.selected !== null && state.phase !== GamePhase.Reward && state.phase !== GamePhase.GameOver;
-    if (placing && view.selected !== TowerType.Barricade && hasAnyOutpost(state, 0)) {
+    if (placing && view.selected !== TowerType.Barricade && hasAnyOutpost(state, me)) {
       for (const t of state.towers) {
-        if (t.dead || !canRelaySupply(state, t, 0)) continue;
+        if (t.dead || !canRelaySupply(state, t, me)) continue;
         this.ring(t.pos.x, t.pos.y, SUPPLY_RADIUS, GREEN, 0.35);
+      }
+    }
+
+    if (state.isCoop && placing && view.selected !== TowerType.Barricade && hasAnyOutpost(state, 1 - me)) {
+      for (const t of state.towers) {
+        if (t.dead || t.ownerId === me || !canRelaySupply(state, t, 1 - me)) continue;
+        this.ring(t.pos.x, t.pos.y, SUPPLY_RADIUS, [150, 150, 150], 0.3); // partner network (needs Relay Extension to use)
       }
     }
 
@@ -335,7 +355,9 @@ export class Renderer {
     for (const t of state.towers) {
       if (t.dead) continue;
       this.drawTower(state, t, setup);
+      if (state.isCoop) this.drawOwnerMark(t, nowMs);
     }
+    if (state.isCoop) this.drawCoopOverlays(state, nowMs);
     // enemies
     for (const e of state.enemies) {
       if (!e.dead) this.drawEnemy(e);
@@ -357,7 +379,7 @@ export class Renderer {
     }
     for (const t of state.towers) {
       if (!t.dead && t.type === TowerType.Barricade && t.outpostNumber > 0) {
-        this.text(`#${t.outpostNumber}`, t.pos.x, t.pos.y + 0.78, 0.26, "#4d99ff");
+        this.text(`#${t.outpostNumber}`, t.pos.x, t.pos.y + 0.78, 0.26, state.isCoop ? OWNER_CSS[t.ownerId === 1 ? 1 : 0] : "#4d99ff");
       }
     }
 
@@ -372,6 +394,8 @@ export class Renderer {
       this.sprite(src, cx, cy, 1, 0.5);
     }
 
+    if (state.isCoop && view.partnerCursor) this.drawCursor(view.partnerCursor.x, view.partnerCursor.y, OWNER_CSS[me === 1 ? 0 : 1]);
+
     // core HP text on hover (CoreHPDisplay)
     const hc = view.hoverCell;
     if (hc && hc.x >= CORE_GRID_POS.x && hc.x <= CORE_GRID_POS.x + 1 && hc.y >= CORE_GRID_POS.y && hc.y <= CORE_GRID_POS.y + 1) {
@@ -382,6 +406,53 @@ export class Renderer {
     if (hoverTower) {
       this.text(`HP ${hoverTower.currentHp.toFixed(1)}/${hoverTower.maxHp.toFixed(1)}`, hoverTower.pos.x, hoverTower.pos.y - 0.75, 0.26, "#ffffff");
     }
+  }
+
+  /** CO-OP: owner-coloured outline under each tower + Interlink pulse */
+  private drawOwnerMark(t: TowerState, nowMs: number): void {
+    const ctx = this.ctx;
+    const p = worldToScreen(this.cam, t.pos.x, t.pos.y);
+    const c = OWNER_RGB[t.ownerId === 1 ? 1 : 0]!;
+    const half = 0.48 * this.cam.scale;
+    ctx.lineWidth = Math.max(2, 0.05 * this.cam.scale);
+    ctx.strokeStyle = rgba(c, 0.9);
+    ctx.strokeRect(p.x - half, p.y - half, half * 2, half * 2);
+    if (t.interlinked) {
+      const pulse = 0.5 + 0.5 * Math.sin(nowMs / 250);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, (0.62 + 0.08 * pulse) * this.cam.scale, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255,230,120,${0.35 + 0.4 * pulse})`;
+      ctx.stroke();
+    }
+  }
+
+  /** CO-OP: pending Union ghost (blinking) and the outpost a Siege Marker is aiming at */
+  private drawCoopOverlays(state: GameState, nowMs: number): void {
+    const blink = 0.35 + 0.35 * (0.5 + 0.5 * Math.sin(nowMs / 150));
+    const u = state.coop.unionPending;
+    if (u) this.sprite(this.img(TOWER_STATS[u.towerType].sprite), u.cell.x + 0.5, u.cell.y + 0.5, 1, blink);
+    for (const e of state.enemies) {
+      if (e.dead || e.markedOutpostId === null || e.markedOutpostId < 0) continue;
+      const o = state.towers.find((t) => t.id === e.markedOutpostId && !t.dead);
+      if (o) this.ring(o.pos.x, o.pos.y, 0.8, RED, blink + 0.2);
+    }
+  }
+
+  private drawCursor(wx: number, wy: number, color: string): void {
+    const ctx = this.ctx;
+    const p = worldToScreen(this.cam, wx, wy);
+    const k = Math.max(14, 0.45 * this.cam.scale);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + 0.45 * k, p.y + 0.95 * k);
+    ctx.lineTo(p.x + 0.17 * k, p.y + 0.78 * k);
+    ctx.lineTo(p.x - 0.12 * k, p.y + 1.1 * k);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#000";
+    ctx.stroke();
   }
 
   private drawTower(state: GameState, t: TowerState, setup: boolean): void {

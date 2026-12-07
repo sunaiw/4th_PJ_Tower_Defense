@@ -5,8 +5,12 @@ import { runAutotest } from "./debug";
 import { Flow } from "./flow";
 import { InputController } from "./input/controller";
 import { getPlacementPreview, type PlacementPreview } from "./input/preview";
+import { hudBarPx } from "./render/camera";
 import { Renderer } from "./render/renderer";
+import { CoopManager } from "./net/coop";
 import { Session } from "./session";
+import { CoopHud } from "./ui/coopHud";
+import { LobbyView } from "./ui/lobby";
 import { Hud } from "./ui/hud";
 import { SaveStore } from "./ui/saveStorage";
 import { Screens } from "./ui/screens";
@@ -18,6 +22,10 @@ async function main(): Promise<void> {
   const session = new Session();
   const flow = new Flow({ session, store: new SaveStore() });
   let input: InputController;
+  const coop = new CoopManager({ session, onMatchStart: (s) => flow.enterCoopGame(s) });
+  flow.onToTitle = () => coop.leave();
+  const lobby = new LobbyView(document.body, flow, coop);
+  const coopHud = new CoopHud(document.body);
 
   const hud = new Hud(document.body, {
     onSelectCard: (t: TowerType) => input.selectCard(t),
@@ -28,6 +36,10 @@ async function main(): Promise<void> {
   });
   const screens = new Screens(document.body, flow, () => session.state, {
     onPickReward: (i) => session.dispatch({ type: "pickReward", index: i }),
+    onHoverReward: (i) => {
+      if (flow.coop) session.dispatch({ type: "hoverReward", index: i });
+    },
+    playerId: () => session.playerId,
   });
   input = new InputController(
     canvas,
@@ -49,18 +61,24 @@ async function main(): Promise<void> {
   );
   flow.onEnterGame = () => input.reset();
   session.onEvent((e) => {
-    if (e.type === "toast") hud.toast(e.message);
+    if (e.type === "toast") {
+      // CO-OP: a toast addressed to the partner is not mine to see
+      if (e.ownerId === undefined || !flow.coop || e.ownerId === session.playerId) hud.toast(e.message);
+    } else if (flow.coop) coopHud.onEvent(e, performance.now());
   });
 
   const onResize = (): void => {
     renderer.resize();
     hud.setLayout(window.innerWidth, window.innerHeight);
     screens.setLayout(window.innerWidth, window.innerHeight);
+    const u = hudBarPx(window.innerWidth, window.innerHeight) / 54;
+    lobby.setLayout(u);
+    coopHud.setLayout(u);
   };
   window.addEventListener("resize", onResize);
   onResize();
   await Promise.all([renderer.load(), initTheme()]);
-  runAutotest(session, input, flow);
+  runAutotest(session, input, flow, { coop });
 
   let last = performance.now();
   let pvKey = "";
@@ -70,7 +88,9 @@ async function main(): Promise<void> {
     last = now;
     const inGame = flow.screen === "game";
     hud.setVisible(inGame);
+    input.coop = flow.coop;
     session.update(dt);
+    if (flow.coop && inGame) coop.tick(now, input.cursorWorld);
     input.sync();
     const state = session.state;
 
@@ -89,9 +109,21 @@ async function main(): Promise<void> {
     }
 
     if (inGame) {
-      renderer.draw(state, { hoverCell: flow.blocking ? null : hc, selected: sel, preview: pv, rangeTowerIds: input.rangeTowerIds });
-      hud.update(state, sel, session.speed, session.paused);
-    }
+      renderer.draw(state, {
+        hoverCell: flow.blocking ? null : hc,
+        selected: sel,
+        preview: pv,
+        rangeTowerIds: input.rangeTowerIds,
+        playerId: session.playerId,
+        partnerCursor: flow.coop ? coop.peerCursor(now) : null,
+        nowMs: now,
+      });
+      const co = flow.coop ? { playerId: session.playerId, isClient: session.role === "client" } : null;
+      hud.update(state, sel, session.speed, session.paused, co);
+      coopHud.setVisible(co !== null);
+      if (co) coopHud.update(state, session.playerId, now);
+    } else coopHud.setVisible(false);
+    lobby.update();
     screens.update(now / 1000);
     requestAnimationFrame(frame);
   };

@@ -7,10 +7,12 @@ import {
   DAMAGE_GROWTH_RATE_PER_WAVE,
   ENEMY_STATS,
   HP_GROWTH_RATE_PER_WAVE,
+  SIEGE_MARKER,
   TARGET_SEARCH_INTERVAL,
 } from "./data";
 import { applyArmorReduction, emptyEffects, findNearestInRange, spawnBullet } from "./combat";
 import { getInitialPath } from "./map";
+import { rngInt } from "./rng";
 import { findPath } from "./pathfinding";
 import { addKill, cellToWorld, dist, emit, takeCoreDamage, worldToCell, type EnemyState, type GameState, type TowerState, type Vec } from "./state";
 import { EnemyKind, GamePhase, TowerType, type Cell } from "./types";
@@ -72,6 +74,8 @@ function blankEnemy(state: GameState, kind: EnemyKind, pos: Vec): EnemyState {
     lastDamageOwnerId: 0,
     bossLockedDuration: 0,
     bossEnrageStacksApplied: 0,
+    markedOutpostId: null,
+    siegeTargetLost: false,
     dead: false,
   };
 }
@@ -144,6 +148,36 @@ function makeBuster(state: GameState, pos: Vec, wave: number): EnemyState {
 }
 
 /**
+ * Enemy.SetupSiegeMarker (base prefab = Enemy / Normal). CO-OP only. Marks one random Outpost (RNG draw only when one exists)
+ * and announces it (HUDManager.ShowSiegeInboundWarning).
+ */
+function makeSiegeMarker(state: GameState, pos: Vec, wave: number): EnemyState {
+  const e = blankEnemy(state, EnemyKind.SiegeMarker, pos);
+  e.maxHp = SIEGE_MARKER.baseMaxHp * hpScale(wave);
+  e.damage = SIEGE_MARKER.baseDamage * damageScale(wave);
+  e.speed = SIEGE_MARKER.speed;
+  e.fireRate = SIEGE_MARKER.fireRate;
+  e.attackRange = SIEGE_MARKER.attackRange;
+  e.armor = SIEGE_MARKER.armor;
+  e.coreDamage = SIEGE_MARKER.coreDamage;
+  e.ignoreTowers = SIEGE_MARKER.ignoreTowers;
+  e.avoidThreats = SIEGE_MARKER.avoidThreats;
+  e.hp = e.maxHp;
+  const outposts = state.towers.filter((t) => !t.dead && t.type === TowerType.Barricade);
+  if (outposts.length > 0) {
+    const m = outposts[rngInt(state, outposts.length)];
+    e.markedOutpostId = m.id;
+    emit(state, { type: "siegeInbound", ownerId: m.ownerId, outpostNumber: m.outpostNumber, outpostId: m.id });
+  }
+  return e;
+}
+
+/** The Outpost a Siege Marker is currently after (null once it is gone / for every other enemy). */
+export function getMarkedOutpost(state: GameState, e: EnemyState): TowerState | null {
+  return e.markedOutpostId === null ? null : towerById(state, e.markedOutpostId);
+}
+
+/**
  * EnemySpawner.SpawnEnemy: builds the enemy (kind + wave scaling), computes its A* path from the spawner cell (falls back to
  * the straight route) and registers it.
  */
@@ -152,19 +186,21 @@ export function spawnEnemy(state: GameState, kind: EnemyKind, spawnCell: Cell, w
   let e: EnemyState;
   if (kind === EnemyKind.Boss) e = makeBoss(state, pos, wave);
   else if (kind === EnemyKind.BarricadeBuster) e = makeBuster(state, pos, wave);
-  else e = makeRegular(state, kind as RegularKind, pos, wave); // TODO(P6): CO-OP SiegeMarker
+  else if (kind === EnemyKind.SiegeMarker) e = makeSiegeMarker(state, pos, wave);
+  else e = makeRegular(state, kind as RegularKind, pos, wave);
   state.enemies.push(e);
 
-  let path = findPath(state, spawnCell, getPathTargetCell(e), e.ignoreTowers, e.avoidThreats);
+  let path = findPath(state, spawnCell, getPathTargetCell(state, e), e.ignoreTowers, e.avoidThreats);
   if (path.length === 0) path = getInitialPath(spawnCell);
   setPath(e, path);
   emit(state, { type: "enemySpawned", enemyId: e.id, kind, pos: { x: e.pos.x, y: e.pos.y } });
   return e;
 }
 
-/** Enemy.GetPathTargetGridPos (Siege Marker is CO-OP only: TODO(P6)) */
-export function getPathTargetCell(_e: EnemyState): Cell {
-  return CORE_GRID_POS;
+/** Enemy.GetPathTargetGridPos: a Siege Marker with a live marked Outpost heads for that Outpost, everyone else for the core. */
+export function getPathTargetCell(state: GameState, e: EnemyState): Cell {
+  const m = getMarkedOutpost(state, e);
+  return m ? m.cell : CORE_GRID_POS;
 }
 
 /** Enemy.SetPath */
@@ -191,7 +227,7 @@ function updatePath(e: EnemyState, path: Vec[]): void {
 export function notifyEnemiesToRecalculatePath(state: GameState): void {
   for (const e of state.enemies) {
     if (e.dead) continue;
-    const path = findPath(state, worldToCell(e.pos), getPathTargetCell(e), e.ignoreTowers, e.avoidThreats);
+    const path = findPath(state, worldToCell(e.pos), getPathTargetCell(state, e), e.ignoreTowers, e.avoidThreats);
     if (path.length > 0) updatePath(e, path);
   }
 }
@@ -199,9 +235,13 @@ export function notifyEnemiesToRecalculatePath(state: GameState): void {
 /** Enemy.RecalculatePathToCurrentTarget (after Taunt Beacon ends) */
 function recalculatePathToCurrentTarget(state: GameState, e: EnemyState): void {
   const cur = worldToCell(e.pos);
-  let path = findPath(state, cur, getPathTargetCell(e), e.ignoreTowers, e.avoidThreats);
+  let path = findPath(state, cur, getPathTargetCell(state, e), e.ignoreTowers, e.avoidThreats);
   if (path.length === 0) path = getInitialPath(cur);
   if (path.length > 0) updatePath(e, path);
+}
+
+function towerById(state: GameState, id: number | null): TowerState | null {
+  return id === null ? null : (state.towers.find((t) => t.id === id && !t.dead) ?? null);
 }
 
 const moveTowards = (cur: number, target: number, maxDelta: number): number =>
@@ -239,6 +279,8 @@ function moveTowardsTauntPoint(e: EnemyState, dt: number): void {
 
 /** Enemy.ReachCore */
 function reachCore(state: GameState, e: EnemyState): void {
+  // Siege Marker: the path ends at the marked Outpost, which is not the core; wait there to lock on.
+  if (e.kind === EnemyKind.SiegeMarker && getMarkedOutpost(state, e) !== null) return;
   emit(state, { type: "enemyReachedCore", enemyId: e.id });
   takeCoreDamage(state, e.coreDamage);
   destroyEnemy(state, e);
@@ -255,7 +297,10 @@ function destroyEnemy(state: GameState, e: EnemyState): void {
 /** Enemy.TakeDamage (+ Die: kill bonus goes to the last-hit owner) */
 export function damageEnemy(state: GameState, e: EnemyState, amount: number): void {
   if (e.dead) return;
-  e.hp -= applyArmorReduction(amount, e.armor);
+  const final = applyArmorReduction(amount, e.armor);
+  // Step 4-10: contribution = HP actually removed (no overkill), credited to the last-hit owner
+  if (state.isCoop) state.coop.damageDealt[e.lastDamageOwnerId === 1 ? 1 : 0] += Math.min(final, Math.max(0, e.hp));
+  e.hp -= final;
   if (e.hp <= 0) {
     addKill(state, e.lastDamageOwnerId);
     emit(state, { type: "enemyKilled", enemyId: e.id, kind: e.kind, pos: { x: e.pos.x, y: e.pos.y }, ownerId: e.lastDamageOwnerId });
@@ -282,13 +327,16 @@ export function applyTaunt(e: EnemyState, point: Vec, duration: number): void {
   }
 }
 
-const towerById = (state: GameState, id: number | null): TowerState | null =>
-  id === null ? null : (state.towers.find((t) => t.id === id && !t.dead) ?? null);
 
 /** Enemy.FindTarget: Healer > normal tower > Outpost (Buster: Outposts only). */
 function findTarget(state: GameState, e: EnemyState): TowerState | null {
   if (e.tauntTimer > 0) return null;
   const towers = state.towers;
+  if (e.kind === EnemyKind.SiegeMarker) {
+    // Enemy.FindTarget: only the marked Outpost, and only inside attackRange
+    const m = getMarkedOutpost(state, e);
+    return m && dist(e.pos, m.pos) <= e.attackRange ? m : null;
+  }
   if (e.isBarricadeBuster) {
     return findNearestInRange(state, e.pos, e.attackRange, towers, (t) => t.type === TowerType.Barricade);
   }
@@ -310,7 +358,10 @@ function searchForSpecialTargets(state: GameState, e: EnemyState): void {
     const t = findNearestInRange(state, e.pos, e.attackRange, state.towers, (x) => x.type === TowerType.Barricade);
     e.lockedTargetId = t ? t.id : null;
   }
-  // TODO(P6): CO-OP SiegeMarker targeting
+  if (e.kind === EnemyKind.SiegeMarker) {
+    const m = getMarkedOutpost(state, e);
+    e.lockedTargetId = m && dist(e.pos, m.pos) <= e.attackRange ? m.id : null;
+  }
   if (e.isBoss && towerById(state, e.lockedTargetId) === null) {
     e.lockedTargetId = null;
     const inRange = state.towers.filter((t) => !t.dead && t.type !== TowerType.Barricade && dist(e.pos, t.pos) <= e.attackRange);
@@ -404,7 +455,13 @@ function updateEnemy(state: GameState, e: EnemyState, dt: number): void {
   if (e.lockedTargetId !== null && towerById(state, e.lockedTargetId) === null) e.lockedTargetId = null;
   if (e.cachedTargetId !== null && towerById(state, e.cachedTargetId) === null) e.cachedTargetId = null;
 
-  if (e.isBarricadeBuster && e.lockedTargetId !== null) {
+  // Step 4-5 bug fix: the marked Outpost vanished (destroyed / sold): re-path to the core once (UpdatePath keeps the position)
+  if (e.kind === EnemyKind.SiegeMarker && e.markedOutpostId !== null && !e.siegeTargetLost && getMarkedOutpost(state, e) === null) {
+    e.siegeTargetLost = true;
+    recalculatePathToCurrentTarget(state, e);
+  }
+
+  if ((e.isBarricadeBuster || e.kind === EnemyKind.SiegeMarker) && e.lockedTargetId !== null) {
     // stand still while an Outpost is in reach
   } else if (!e.lockTargetAndStopMoving || e.lockedTargetId === null) {
     moveAlongPath(state, e, dt);

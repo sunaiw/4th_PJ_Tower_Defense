@@ -1,0 +1,66 @@
+/* CO-OP lobby (sizes are Unity canvas units times --u like screens.css) */
+.lobby-root {
+  --u: 1;
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+  font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif;
+  font-weight: bold;
+  color: #fff;
+}
+.lobby-root [hidden] { display: none !important; }
+.lobby { position: absolute; inset: 0; pointer-events: auto; background: #0a0d17; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(22px * var(--u)); }
+.lobby .title { font-size: calc(84px * var(--u)); color: rgb(255, 242, 199); -webkit-text-stroke: calc(3px * var(--u)) rgb(222, 160, 40); paint-order: stroke fill; letter-spacing: calc(6px * var(--u)); }
+.lobby .entry, .lobby .room { display: flex; flex-direction: column; align-items: center; gap: calc(18px * var(--u)); }
+.lobby .or { color: #c79e4d; font-weight: normal; font-size: calc(22px * var(--u)); }
+.lobby .ui-btn {
+  font: inherit; font-size: calc(30px * var(--u)); color: #fff; background: rgb(51, 69, 97);
+  border: 2px solid rgba(255, 219, 133, 0.9); border-radius: calc(6px * var(--u));
+  width: calc(420px * var(--u)); height: calc(76px * var(--u)); cursor: pointer; padding: 0;
+}
+.lobby .ui-btn:hover:not(:disabled) { background: rgb(82, 107, 148); }
+.lobby .ui-btn:disabled { opacity: 0.45; cursor: default; }
+.lobby .code-input {
+  font: inherit; font-size: calc(44px * var(--u)); letter-spacing: calc(10px * var(--u)); text-align: center; text-transform: uppercase;
+  width: calc(420px * var(--u)); height: calc(76px * var(--u)); box-sizing: border-box;
+  color: #fff; background: rgba(18, 23, 33, 0.9); border: 2px solid rgba(255, 219, 133, 0.9); border-radius: calc(6px * var(--u));
+}
+.lobby .code { font-size: calc(64px * var(--u)); letter-spacing: calc(12px * var(--u)); color: #ffd673; }
+.lobby .seat { font-size: calc(28px * var(--u)); color: #66ccff; }
+.lobby .peer { font-size: calc(26px * var(--u)); color: rgb(255, 191, 102); }
+.lobby .peer.on { color: rgb(102, 255, 128); }
+.lobby .msg { font-size: calc(26px * var(--u)); color: rgb(255, 120, 100); min-height: calc(34px * var(--u)); font-weight: normal; }
+.lobby .loadout { display: flex; flex-direction: column; align-items: center; gap: calc(10px * var(--u)); }
+.lobby .loadout .h { font-size: calc(24px * var(--u)); color: #ffd673; }
+.lobby .grid { display: flex; gap: calc(14px * var(--u)); }
+.lobby .ability-card {
+  font: inherit; color: #fff; width: calc(260px * var(--u)); height: calc(170px * var(--u)); box-sizing: border-box;
+  background: rgb(36, 48, 71); border: 2px solid rgba(204, 163, 87, 0.5); border-radius: calc(8px * var(--u)); cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: calc(6px * var(--u)); padding: calc(12px * var(--u));
+}
+.lobby .ability-card:hover { background: rgb(52, 70, 102); }
+.lobby .ability-card.sel { border-color: #ffd673; background: rgb(82, 107, 148); }
+.lobby .ability-card .n { font-size: calc(26px * var(--u)); color: #ffd673; }
+.lobby .ability-card .d { font-size: calc(18px * var(--u)); font-weight: normal; }
+.lobby .ability-card .c { font-size: calc(16px * var(--u)); color: #aab; font-weight: normal; }
+.lobby .ability-card .o { font-size: calc(18px * var(--u)); color: rgb(102, 255, 128); }
+.lobby .row { display: flex; gap: calc(20px * var(--u)); }
+.coop-ended { position: absolute; inset: 0; pointer-events: auto; background: rgba(5, 8, 15, 0.85); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(26px * var(--u)); }
+.coop-ended .big { font-size: calc(80px * var(--u)); color: rgb(255, 77, 77); }
+.coop-ended .msg { font-size: calc(32px * var(--u)); }
+.coop-ended .ui-btn { font: inherit; font-size: calc(30px * var(--u)); color: #fff; background: rgb(51, 69, 97); border: 2px solid rgba(255, 219, 133, 0.9); border-radius: calc(6px * var(--u)); width: calc(280px * var(--u)); height: calc(76px * var(--u)); cursor: pointer; }
+
+/* CO-OP HUD */
+.coop-hud { --u: 1; position: fixed; inset: 0; z-index: 1; pointer-events: none; font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; font-weight: bold; color: #fff; }
+.coop-hud [hidden] { display: none !important; }
+.coop-hud .strip { position: absolute; left: calc(20px * var(--u)); top: calc(62px * var(--u)); padding: calc(6px * var(--u)) calc(16px * var(--u)); background: rgba(18, 23, 33, 0.85); font-size: calc(22px * var(--u)); border-bottom: 3px solid #66ccff; white-space: nowrap; }
+.coop-hud .strip.p1 { border-bottom-color: #ff9933; }
+.coop-hud .abil { position: absolute; left: calc(20px * var(--u)); bottom: calc(150px * var(--u)); padding: calc(6px * var(--u)) calc(14px * var(--u)); background: rgba(18, 23, 33, 0.85); font-size: calc(22px * var(--u)); white-space: pre; border-left: 3px solid #ffd673; }
+.coop-hud .abil.combo { color: #ffd933; border-left-color: #ffd933; }
+.coop-hud .union { position: absolute; left: 50%; transform: translateX(-50%); top: calc(160px * var(--u)); padding: calc(10px * var(--u)) calc(22px * var(--u)); background: rgba(40, 30, 10, 0.92); border: 2px solid #ffd673; font-size: calc(28px * var(--u)); color: #ffd673; }
+.coop-hud .banners { position: absolute; left: 0; right: 0; top: calc(235px * var(--u)); display: flex; flex-direction: column; align-items: center; gap: calc(6px * var(--u)); }
+.coop-hud .banner { padding: calc(6px * var(--u)) calc(22px * var(--u)); background: rgba(10, 13, 20, 0.92); font-size: calc(30px * var(--u)); border: 2px solid #ff5959; color: #ff8080; }
+.coop-hud .banner.combo { border-color: #ffd933; color: #ffd933; }
+.coop-hud .banner.offline { border-color: #ffbf66; color: #ffbf66; }
+.coop-hud .banner.siege { border-color: #ff5959; color: #ff6666; }

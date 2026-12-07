@@ -42,6 +42,7 @@ export {
 export { isTowerSupplied, getSupplyHops, canRelaySupply, hasAnyOutpost, recalculateSupplyNetwork } from "./supply";
 export { applyArmorReduction } from "./combat";
 export { selectRegularEnemyKind } from "./spawner";
-export { showRewardSelection, buildOffer } from "./rewards";
+export { showRewardSelection, buildOffer, computeRewardChooser } from "./rewards";
+export { getMaxPersonalCostForWave, getMaxUnionPowerForWave, isUnionPoolType, canAffordPlacement } from "./coop";
 export { getLoadout, getCooldownRemaining } from "./abilities";
 export { captureSave, serializeSave, parseSave, restoreSave, SAVE_VERSION, type GameSaveData } from "./save";

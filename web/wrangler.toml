@@ -1,0 +1,19 @@
+name = "tower-defense"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+tsconfig = "worker/tsconfig.json"
+
+# The built client (npm run build). Only /api/* goes to the Worker code.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# CO-OP room: relays messages between 2 seats (no game logic).
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "GameRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"]

@@ -131,7 +131,10 @@ web/
 - `game-portal/public/index.html` にカードを追加し、サムネイル（`img/tower-defense.webp`）を用意して、ポータルを再デプロイする
 - デプロイとポータルの更新は、実行前にユーザーに確認する
 
-### P6：CO-OP（案A）
+### P6：CO-OP（案A）　**実装完了・実機確認は一部（2026-12-08）**
+- 結果：`worker/`（room.ts / gameRoom.ts / index.ts）、`wrangler.toml`、`src/shared/protocol.ts`、`src/net/`、`src/core/coop.ts` ほか core の CO-OP ルール、`src/ui/lobby.ts` `coopHud.ts`、タイトルの CO-OP ボタンを実装（`spec.md` 9 章）。テストは 199 件（`coop.test.ts` 37・`room.test.ts`・`net.test.ts` 10 を追加）、`npm run typecheck`（root + worker）・`npm test`・`npm run build` が通る
+- 確認：ローカルの `wrangler dev`（ログイン不要）+ 別プロファイルのヘッドレス Edge 2 つ（CDP）で、ルーム作成 → コード入室 → READY → START、両側からの配置が相手側にも出る、クライアントのカーソルがホストに出る、Wave 1 を通して報酬を交互に選ぶ（Wave 1 はホスト、Wave 2 はクライアント。選べない側の pick は拒否）、報酬のホバー共有、Union Healer の要求 → ホストの F キーで承認、クライアントのキー 1 で能力が発動しクールダウンがホストに反映、クライアント切断でホストに MATCH ENDED を表示、までを確認
+- 未確認：Sync Combo と Siege Marker・Rescue・Offline 通知バナー・Transfer・G（拒否）のブラウザ上の確認（core のテストのみ）、本番 Cloudflare、Chrome / Firefox、遅延のある回線、長時間プレイ、DO の課金実測、Wave 16 付近の実プレイ。デプロイ・コミットは行っていない
 - Worker：ルーム作成・ルームコード・2席の DO（WebSocket Hibernation）。15th の `worker/` を土台にし、ゲームの中身は持たずに中継だけ行う
 - ホスト：core を動かし、10Hz で全状態のスナップショットを送る。クライアントの Command を受け取って検証し、承認・拒否を返す
 - クライアント：スナップショットの補間描画、弾の見た目だけのローカル生成、相手カーソル

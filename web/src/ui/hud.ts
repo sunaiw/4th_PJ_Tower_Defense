@@ -6,7 +6,9 @@ import {
   RewardType,
   TOWER_DEFINITIONS,
   TOWER_STATS,
+  canAffordPlacement,
   getMaxCostForWave,
+  getPlacementCost,
   type GameState,
   type TowerType,
 } from "../core";
@@ -133,10 +135,12 @@ export class Hud {
     if (e.textContent !== s) e.textContent = s;
   }
 
-  update(state: GameState, selected: TowerType | null, speed: number, paused: boolean): void {
+  /** CO-OP: the Personal / Union strip replaces COST; the client has no Wave Start / speed / pause (host-only). */
+  update(state: GameState, selected: TowerType | null, speed: number, paused: boolean, coop: { playerId: number; isClient: boolean } | null = null): void {
     this.setText(this.waveText, `WAVE: ${state.wave}`);
     this.setText(this.lifeText, `LIFE: ${state.life}/${state.initialLife}`);
-    this.setText(this.costText, `COST: ${state.cost}/${getMaxCostForWave(state.wave)}`);
+    this.costText.hidden = coop !== null;
+    if (!coop) this.setText(this.costText, `COST: ${state.cost}/${getMaxCostForWave(state.wave)}`);
 
     const phase = state.phase;
     const phaseName = ["SETUP", "DEFENSE", "REWARD", ""][phase];
@@ -144,12 +148,15 @@ export class Hud {
     this.phaseText.classList.toggle("defense", phase === GamePhase.Defense);
     this.phaseText.classList.toggle("reward", phase === GamePhase.Reward);
 
-    this.startBtn.hidden = phase !== GamePhase.Setup;
+    this.startBtn.hidden = phase !== GamePhase.Setup || !!coop?.isClient;
+    this.speedBtn.hidden = this.pauseBtn.hidden = !!coop?.isClient;
 
     for (const [type, c] of this.cards) {
       this.setText(c.label, cardLabel(state, type).replace(" (", "\n("));
       c.root.classList.toggle("locked", !isCardAvailable(state, type));
       c.root.classList.toggle("selected", selected === type);
+      const poor = coop !== null && isCardAvailable(state, type) && !canAffordPlacement(state, type, coop.playerId, getPlacementCost(type));
+      c.root.classList.toggle("poor", poor);
     }
 
     this.setText(this.speedBtn, `x${formatSpeed(speed)}`);

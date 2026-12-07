@@ -3,12 +3,31 @@
 import { COOP_RELAY_EXTENSION_EXTRA_HOPS, MAX_SUPPLY_HOPS, SUPPLY_RADIUS } from "./data";
 import { dist, type GameState, type TowerState, type Vec } from "./state";
 import { TowerType } from "./types";
+import { recomputeTowerStats } from "./towers";
 
 /** TowerManager.RecalculateSupplyNetwork: single player computes owner 0 only; owner 1 stays empty. */
 export function recalculateSupplyNetwork(state: GameState): void {
   state.supply = { hops: [{}, {}], relayable: [{}, {}] };
   const ownerCount = state.isCoop ? 2 : 1;
   for (let p = 0; p < ownerCount; p++) recalcForOwner(state, p);
+  syncInterlink(state);
+}
+
+/** TowerManager.IsInterlinked: in both owners' supplied sets (never an Outpost, never in single player). */
+export function isInterlinked(state: GameState, tower: TowerState): boolean {
+  if (!state.isCoop || tower.type === TowerType.Barricade) return false;
+  return state.supply.hops[0][tower.id] !== undefined && state.supply.hops[1][tower.id] !== undefined;
+}
+
+/** Tower.Update's wasInterlinked check: a membership change rebuilds that tower's stats (fireRate x1.2). */
+function syncInterlink(state: GameState): void {
+  for (const t of state.towers) {
+    const now = isInterlinked(state, t);
+    if (now !== t.interlinked) {
+      t.interlinked = now;
+      recomputeTowerStats(state, t);
+    }
+  }
 }
 
 /** TowerManager.RecalculateSupplyNetworkForOwner */
@@ -33,7 +52,7 @@ function recalcForOwner(state: GameState, ownerId: number): void {
     for (const other of towers) {
       if (other === current) continue;
       if (dist(current.pos, other.pos) > SUPPLY_RADIUS) continue;
-      const neighborAlly = ally || other.ownerId !== ownerId; // TODO(P6): CO-OP (single player never sets this)
+      const neighborAlly = ally || other.ownerId !== ownerId; // single player: every tower is owner 0, so never set
       const ni = neighborAlly ? 1 : 0;
       if (hopsByState[ni].has(other.id)) continue;
       hopsByState[ni].set(other.id, neighborHops);

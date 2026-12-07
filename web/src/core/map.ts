@@ -112,7 +112,7 @@ function getCoopWallRemovalRange(wave: number): { minY: number; maxY: number } {
 
 /** Wall removal range for a cleared wave N (single: minY=-(N/2+1), maxY=(N+1)/2 with integer division). */
 export function getWallRemovalRange(wave: number, isCoop: boolean): { minY: number; maxY: number } {
-  if (isCoop) return getCoopWallRemovalRange(wave); // TODO(P6): CO-OP (table kept; not used while isCoop=false)
+  if (isCoop) return getCoopWallRemovalRange(wave); // CO-OP explicit table (MapManager.GetCoopWallRemovalRange)
   return { minY: -(Math.floor(wave / 2) + 1), maxY: Math.floor((wave + 1) / 2) };
 }
 

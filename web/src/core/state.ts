@@ -90,6 +90,8 @@ export interface TowerState {
   healReceivedInWindow: number;
   requiresSupply: boolean;
   isOffline: boolean;
+  /** CO-OP Interlink: supplied by both players' networks (non-Outpost only). Recomputed by the supply BFS. */
+  interlinked: boolean;
   /** >= 0: counting down grace; -1: not counting */
   offlineGraceTimer: number;
   overchargeTimer: number;
@@ -131,6 +133,10 @@ export interface EnemyState {
   lastDamageOwnerId: number;
   bossLockedDuration: number;
   bossEnrageStacksApplied: number;
+  /** CO-OP Siege Marker: the Outpost tower id chosen at spawn (null otherwise). Enemy.markedOutpost */
+  markedOutpostId: number | null;
+  /** Enemy.siegeTargetLost: the mark vanished and the path was re-targeted to the core (done once) */
+  siegeTargetLost: boolean;
   dead: boolean;
 }
 
@@ -189,6 +195,46 @@ export interface RewardOfferState {
   wave: number;
 }
 
+/** TowerManager pending Union Power request (Healer / Splash / Frost need the partner's approval). */
+export interface UnionPending {
+  towerType: TowerType;
+  requesterId: number;
+  cell: Cell;
+  cost: number;
+  /** seconds left before auto-cancel */
+  remaining: number;
+}
+
+/** GameManager / OperatorAbilityManager.lastActivation (Sync Combo window) */
+export interface AbilityActivation {
+  ownerId: number;
+  slot: number;
+  type: OperatorAbilityType;
+  pos: Vec;
+  time: number;
+}
+
+/** CO-OP only state (all zero / empty in single player). */
+export interface CoopState {
+  /** GameManager.personalCost[owner] (Normal / Tank / Outpost). May exceed the cap after Transfer. */
+  personalCost: number[];
+  /** wave cap used by AddPersonalCost (excludes the kill bonus) */
+  personalCap: number[];
+  /** GameManager.unionPower (shared; Healer / Splash / Frost) and its wave cap */
+  unionPower: number;
+  unionCap: number;
+  transferRemaining: number;
+  unionPending: UnionPending | null;
+  /** Step 4-10 contribution stats for the wave (reset at Setup start). Kills reuse killCounts. */
+  damageDealt: number[];
+  rescues: number[];
+  lastActivation: AbilityActivation | null;
+  /** Step 4-9 aggregation window per owner: timer < 0 = idle */
+  offlineAgg: { count: number; timer: number }[];
+  /** reward card the chooser is hovering (-1 = none). Step 4-8 ChooserHoverIndex */
+  rewardHover: number;
+}
+
 export interface AbilitiesState {
   /** [ownerId][slot] */
   loadouts: OperatorAbilityType[][];
@@ -224,7 +270,16 @@ export type GameEvent =
   | { type: "rewardOffered"; wave: number }
   | { type: "rewardPicked"; rewardType: RewardType; wave: number }
   | { type: "abilityUsed"; ownerId: number; slot: number; ability: OperatorAbilityType; position: Vec }
-  | { type: "gameOver"; wave: number };
+  | { type: "gameOver"; wave: number }
+  // ---- CO-OP only ----
+  /** Sync Combo triggered (banner + flash) */
+  | { type: "comboTriggered"; name: string; position: Vec }
+  /** Rescue warning: one of this owner's Outposts was destroyed */
+  | { type: "outpostDown"; ownerId: number }
+  /** Siege Marker spawned and marked an Outpost */
+  | { type: "siegeInbound"; ownerId: number; outpostNumber: number; outpostId: number }
+  /** Aggregated Offline notice (Step 4-9) */
+  | { type: "towersOffline"; ownerId: number; count: number };
 
 export interface GameState {
   version: 1;
@@ -235,7 +290,7 @@ export interface GameState {
   /** seeded RNG state (uint32). See rng.ts */
   rng: number;
   config: GameConfig;
-  /** GameManager.IsCoop. Always false in P1. */
+  /** GameManager.IsCoop. */
   isCoop: boolean;
   players: PlayerInfo[];
 
@@ -265,6 +320,8 @@ export interface GameState {
   /** nextOutpostNumberByOwner */
   nextOutpostNumber: number[];
   supply: SupplyCache;
+  /** CO-OP only state (zeros in single player) */
+  coop: CoopState;
   spawner: SpawnerState;
   /** acquiredRewardCounts, indexed by RewardType */
   rewardCounts: number[];
@@ -384,6 +441,29 @@ export function triggerGameOver(state: GameState): void {
 export interface CreateGameOptions {
   seed: number;
   config?: Partial<GameConfig>;
+  /** CO-OP match: two players, abilities on, dual cost layers. */
+  coop?: boolean;
+  /** CO-OP ability loadouts [owner][slot] chosen in the lobby (applied at creation; setLoadout is Setup-only). */
+  loadouts?: OperatorAbilityType[][];
+}
+
+export function emptyCoopState(): CoopState {
+  return {
+    personalCost: [0, 0],
+    personalCap: [0, 0],
+    unionPower: 0,
+    unionCap: 0,
+    transferRemaining: 0,
+    unionPending: null,
+    damageDealt: [0, 0],
+    rescues: [0, 0],
+    lastActivation: null,
+    offlineAgg: [
+      { count: 0, timer: -1 },
+      { count: 0, timer: -1 },
+    ],
+    rewardHover: -1,
+  };
 }
 
 /**
@@ -396,9 +476,9 @@ export function createEmptyState(opts: CreateGameOptions, map: MapState): GameSt
     tick: 0,
     time: 0,
     rng: seedToState(opts.seed),
-    config: { abilitiesEnabled: false, ...opts.config },
-    isCoop: false, // TODO(P6): CO-OP
-    players: [{ id: 0, name: "Player 1" }],
+    config: { abilitiesEnabled: opts.coop === true, ...opts.config },
+    isCoop: opts.coop === true,
+    players: opts.coop === true ? [{ id: 0, name: "Player 1" }, { id: 1, name: "Player 2" }] : [{ id: 0, name: "Player 1" }],
     phase: GamePhase.Setup,
     wave: 1,
     life: INITIAL_LIFE,
@@ -417,14 +497,20 @@ export function createEmptyState(opts: CreateGameOptions, map: MapState): GameSt
     placedCounts: TOWER_TYPES.map(() => 0),
     nextOutpostNumber: [1, 1],
     supply: { hops: [{}, {}], relayable: [{}, {}] },
+    coop: emptyCoopState(),
     spawner: { active: false, remaining: 0, timer: 0, wave: 1 },
     rewardCounts: REWARD_TYPES.map(() => 0),
     rewardOffer: null,
     abilities: {
-      loadouts: [
-        [OperatorAbilityType.Overcharge, OperatorAbilityType.FieldRepair],
-        [OperatorAbilityType.FreezeZone, OperatorAbilityType.TauntBeacon],
-      ],
+      loadouts: opts.loadouts
+        ? [
+            [opts.loadouts[0][0], opts.loadouts[0][1]],
+            [opts.loadouts[1][0], opts.loadouts[1][1]],
+          ]
+        : [
+            [OperatorAbilityType.Overcharge, OperatorAbilityType.FieldRepair],
+            [OperatorAbilityType.FreezeZone, OperatorAbilityType.TauntBeacon],
+          ],
       cooldowns: [
         [0, 0],
         [0, 0],

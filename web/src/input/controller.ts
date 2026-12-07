@@ -1,11 +1,15 @@
 // DOM mouse / keyboard -> Command. Presentation never mutates core state: every action is a Command via Session.dispatch.
-import { GamePhase, isInsideField, type Cell, type TowerType } from "../core";
-import { screenToCell, type Camera } from "../render/camera";
+import { GamePhase, isInsideField, type Cell, type GameState, type TowerType } from "../core";
+import { screenToCell, screenToWorld, type Camera } from "../render/camera";
 import type { Session } from "../session";
 import { cardTypeAt, isCardAvailable, resolveKey, resolveLeftClick, resolveRightClick, type InputAction } from "./mapping";
 
 export class InputController {
   hoverCell: Cell | null = null;
+  /** mouse position in world units (CO-OP cursor sync + ability targeting); null while off the canvas */
+  cursorWorld: { x: number; y: number } | null = null;
+  /** CO-OP match active: F / G approve / deny Union, T transfers, 1-2 fire abilities in Defense (set by main each frame) */
+  coop = false;
   selected: TowerType | null = null;
   /** towers whose range ring was toggled on by left click (Tower.isRangeVisible) */
   readonly rangeTowerIds = new Set<number>();
@@ -21,7 +25,10 @@ export class InputController {
     private onEscape: () => boolean = () => false,
   ) {
     canvas.addEventListener("mousemove", (e) => this.updateHover(e));
-    canvas.addEventListener("mouseleave", () => (this.hoverCell = null));
+    canvas.addEventListener("mouseleave", () => {
+      this.hoverCell = null;
+      this.cursorWorld = null;
+    });
     canvas.addEventListener("mousedown", (e) => {
       if (this.isBlocked()) return;
       this.updateHover(e);
@@ -40,6 +47,7 @@ export class InputController {
     const rect = this.canvas.getBoundingClientRect();
     const c = screenToCell(this.getCamera(), e.clientX - rect.left, e.clientY - rect.top);
     this.hoverCell = isInsideField(c.x, c.y) ? c : null;
+    this.cursorWorld = screenToWorld(this.getCamera(), e.clientX - rect.left, e.clientY - rect.top);
   }
 
   /** Card click / number key. Clicking the selected card again deselects it. */
@@ -83,6 +91,27 @@ export class InputController {
     }
   }
 
+  /** CO-OP keys (CoopInputHandler): returns true when the key was consumed. */
+  private onCoopKey(e: KeyboardEvent, state: GameState): boolean {
+    const key = e.key.toLowerCase();
+    if (key === "f" || key === "g") {
+      this.session.dispatch({ type: "respondUnion", approve: key === "f" });
+      return true;
+    }
+    if (key === "t") {
+      this.session.dispatch({ type: "transferCost" });
+      return true;
+    }
+    if (state.phase === GamePhase.Defense && (key === "1" || key === "2")) {
+      const pos = this.cursorWorld ?? { x: 0, y: 0 };
+      this.session.dispatch({ type: "useAbility", slot: key === "1" ? 0 : 1, position: pos });
+      return true;
+    }
+    // the speed / pause keys belong to the host only (the client mirrors the host's pace)
+    if ((key === "p" || key === " " || key === "enter") && this.session.role === "client") return true;
+    return false;
+  }
+
   private onKey(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (e.key === "Escape") {
@@ -94,6 +123,7 @@ export class InputController {
     }
     if (this.isBlocked()) return;
     const state = this.session.state;
+    if (this.coop && this.onCoopKey(e, state)) return;
     const k = resolveKey(e.key, state.phase);
     if (!k) return;
     switch (k.kind) {

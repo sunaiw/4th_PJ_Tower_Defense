@@ -41,6 +41,9 @@ export function advanceAccumulator(
 
 export type EventListener = (e: GameEvent) => void;
 
+/** single = local game, host = CO-OP host (runs the core for both players), client = CO-OP client (mirror, never steps). */
+export type SessionRole = "single" | "host" | "client";
+
 export class Session {
   state: GameState;
   /** index into SPEED_STEPS (GameSpeedController.speedIndex) */
@@ -49,7 +52,13 @@ export class Session {
   paused = false;
   /** a modal screen (title, pause menu, tutorial, game over) freezes the simulation without touching `paused` (Unity: timeScale 0 + saved value) */
   blocked = false;
-  readonly playerId = 0;
+  /** the local player's id: 0 (single player / host) or 1 (CO-OP client) */
+  playerId = 0;
+  role: SessionRole = "single";
+  /** client role: Command requests go here instead of the core (the host decides) */
+  sendCommand: ((cmd: Command) => void) | null = null;
+  /** client role: per-frame mirror update (interpolation, visual bullets) instead of step() */
+  mirrorTick: ((realDt: number) => void) | null = null;
   private acc = 0;
   private listeners: EventListener[] = [];
 
@@ -90,6 +99,10 @@ export class Session {
 
   /** Input -> Command -> core. Buffered events are delivered right away so toasts appear with the result. */
   dispatch(cmd: Command): CommandResult {
+    if (this.role === "client") {
+      this.sendCommand?.(cmd);
+      return { ok: true }; // the host's accept / reject comes back as a toast
+    }
     const res = applyCommand(this.state, cmd, this.playerId);
     const shown: string[] = [];
     this.flushEvents((e) => {
@@ -101,8 +114,35 @@ export class Session {
     return res;
   }
 
+  /** Delivers events that did not come from the local core (client: relayed host events) to the listeners. */
+  deliver(events: readonly GameEvent[]): void {
+    for (const e of events) for (const l of this.listeners) l(e);
+  }
+
+  /**
+   * Host only: applies a Command received from the partner. Toasts addressed to that player are returned (not shown on
+   * the host); the host sends them back in the `res` message.
+   */
+  applyRemote(cmd: Command, playerId: number): { ok: boolean; msg?: string } {
+    const res = applyCommand(this.state, cmd, playerId);
+    let msg: string | undefined;
+    const rest: GameEvent[] = [];
+    for (const e of drainEvents(this.state)) {
+      if (e.type === "toast" && e.ownerId === playerId) msg ??= e.message;
+      else rest.push(e);
+    }
+    if (!res.ok) msg ??= res.reason;
+    for (const e of rest) for (const l of this.listeners) l(e);
+    return { ok: res.ok, msg };
+  }
+
   /** Advances the simulation by `realDt` seconds of wall-clock time (scaled by the game speed). */
   update(realDt: number): void {
+    if (this.role === "client") {
+      this.mirrorTick?.(realDt);
+      this.flushEvents();
+      return;
+    }
     const r = advanceAccumulator(this.acc, realDt, this.speed, this.paused || this.blocked);
     this.acc = r.acc;
     for (let i = 0; i < r.steps; i++) step(this.state, FIXED_DT);
