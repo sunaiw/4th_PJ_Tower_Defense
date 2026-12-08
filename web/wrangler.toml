@@ -1,6 +1,8 @@
 name = "tower-defense"
 main = "worker/index.ts"
 compatibility_date = "2026-12-01"
+workers_dev = true
+routes = [{ pattern = "tower-defense.sungame.dev", custom_domain = true }]
 tsconfig = "worker/tsconfig.json"
 
 # The built client (npm run build). Only /api/* goes to the Worker code.
